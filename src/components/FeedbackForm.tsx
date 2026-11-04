@@ -43,8 +43,7 @@ export default function FeedbackForm() {
   if (state === "done") {
     return (
       <div className="rounded-2xl bg-white p-8 text-center shadow-lg ring-1 ring-slate-200">
-        <div className="text-5xl">💌</div>
-        <h2 className="mt-4 text-xl font-bold text-slate-800">Cảm ơn bạn đã góp ý!</h2>
+        <h2 className="text-xl font-bold text-slate-800">Cảm ơn bạn đã góp ý!</h2>
         <p className="mt-2 text-slate-600">
           Ý kiến của bạn đã được gửi ẩn danh tới thầy cô. Mọi góp ý đều được lắng nghe.
         </p>
@@ -118,7 +117,7 @@ export default function FeedbackForm() {
       </button>
 
       <p className="mt-4 text-center text-xs text-slate-400">
-        🔒 Không thu thập tên, lớp hay địa chỉ IP. Nếu bạn đang gặp nguy hiểm, hãy nói ngay với thầy cô hoặc
+        Không thu thập tên, lớp hay địa chỉ IP. Nếu bạn đang gặp nguy hiểm, hãy nói ngay với thầy cô hoặc
         gọi 111 (Tổng đài bảo vệ trẻ em).
       </p>
     </form>

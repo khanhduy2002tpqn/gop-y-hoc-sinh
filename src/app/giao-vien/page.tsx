@@ -55,10 +55,7 @@ async function TeacherContent() {
     <main className="flex-1 bg-slate-50">
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">📋</span>
-            <h1 className="text-lg font-bold text-slate-800">Góp ý học sinh</h1>
-          </div>
+          <h1 className="text-lg font-bold text-slate-800">Góp ý học sinh</h1>
           <div className="flex items-center gap-4 text-sm">
             <Link href="/" className="text-slate-500 hover:text-indigo-600">
               Trang học sinh

@@ -13,9 +13,9 @@ export const CATEGORIES = {
 } as const;
 
 export const SENTIMENTS = {
-  tich_cuc: { label: "Tích cực", color: "bg-emerald-100 text-emerald-800", emoji: "😊" },
-  trung_lap: { label: "Trung lập", color: "bg-gray-100 text-gray-700", emoji: "😐" },
-  tieu_cuc: { label: "Tiêu cực", color: "bg-red-100 text-red-800", emoji: "😟" },
+  tich_cuc: { label: "Tích cực", color: "bg-emerald-100 text-emerald-800" },
+  trung_lap: { label: "Trung lập", color: "bg-gray-100 text-gray-700" },
+  tieu_cuc: { label: "Tiêu cực", color: "bg-red-100 text-red-800" },
 } as const;
 
 export const PRIORITIES = {

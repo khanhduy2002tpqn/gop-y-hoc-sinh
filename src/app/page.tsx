@@ -6,8 +6,7 @@ export default function Home() {
     <main className="flex-1 bg-gradient-to-b from-indigo-50 via-white to-white">
       <div className="mx-auto max-w-2xl px-4 py-12 sm:py-16">
         <header className="text-center">
-          <div className="text-5xl">🗣️</div>
-          <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
             Hộp thư góp ý học sinh
           </h1>
           <p className="mt-3 text-slate-600">

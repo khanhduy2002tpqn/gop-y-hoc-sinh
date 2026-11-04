@@ -114,19 +114,18 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
     <div className="space-y-6">
       {/* Thống kê */}
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Tổng góp ý" value={stats.total} icon="💬" />
-        <StatCard label="Chưa đọc" value={stats.unread} icon="🆕" onClick={() => setStatusFilter("moi")} />
+        <StatCard label="Tổng góp ý" value={stats.total} />
+        <StatCard label="Chưa đọc" value={stats.unread} onClick={() => setStatusFilter("moi")} />
         <StatCard
           label="Ưu tiên cao / khẩn cấp chưa xử lý"
           value={stats.urgent}
-          icon="🚨"
           highlight={stats.urgent > 0}
           onClick={() => {
             setSort("priority");
             setStatusFilter("");
           }}
         />
-        <StatCard label="Tỉ lệ tiêu cực" value={`${stats.negativePct}%`} icon="📉" />
+        <StatCard label="Tỉ lệ tiêu cực" value={`${stats.negativePct}%`} />
       </section>
 
       {/* Biểu đồ danh mục */}
@@ -159,7 +158,7 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="🔍 Tìm kiếm nội dung..."
+          placeholder="Tìm kiếm nội dung..."
           className={`${selectCls} min-w-52 flex-1`}
         />
         <select value={category} onChange={(e) => setCategory(e.target.value as Category | "")} className={selectCls}>
@@ -174,7 +173,7 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
           <option value="">Mọi cảm xúc</option>
           {Object.entries(SENTIMENTS).map(([k, v]) => (
             <option key={k} value={k}>
-              {v.emoji} {v.label}
+              {v.label}
             </option>
           ))}
         </select>
@@ -207,7 +206,7 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
           onClick={() => exportCsv(filtered)}
           className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
         >
-          ⬇ Xuất CSV
+          Xuất CSV
         </button>
       </section>
 
@@ -230,13 +229,11 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
 function StatCard({
   label,
   value,
-  icon,
   highlight,
   onClick,
 }: {
   label: string;
   value: number | string;
-  icon: string;
   highlight?: boolean;
   onClick?: () => void;
 }) {
@@ -248,8 +245,7 @@ function StatCard({
         highlight ? "bg-red-50 ring-red-200" : "bg-white ring-slate-200"
       }`}
     >
-      <div className="text-2xl">{icon}</div>
-      <div className={`mt-2 text-2xl font-bold ${highlight ? "text-red-700" : "text-slate-800"}`}>{value}</div>
+      <div className={`text-2xl font-bold ${highlight ? "text-red-700" : "text-slate-800"}`}>{value}</div>
       <div className="text-xs text-slate-500">{label}</div>
     </button>
   );
@@ -283,9 +279,7 @@ function FeedbackCard({ item }: { item: Feedback }) {
         <Badge className={st.color}>{st.label}</Badge>
         <Badge className={pri.color}>Ưu tiên: {pri.label}</Badge>
         <Badge className={cat.color}>{cat.label}</Badge>
-        <Badge className={sen.color}>
-          {sen.emoji} {sen.label}
-        </Badge>
+        <Badge className={sen.color}>{sen.label}</Badge>
         <span className="ml-auto text-xs text-slate-400">{formatDate(item.createdAt)}</span>
       </div>
 
@@ -306,7 +300,7 @@ function FeedbackCard({ item }: { item: Feedback }) {
           </span>
         ))}
         <span className="text-xs text-slate-400">
-          {item.aiSource === "gemini" ? "✨ Phân loại bởi Gemini" : "Phân loại bằng từ khóa"}
+          {item.aiSource === "gemini" ? "Phân loại bởi Gemini" : "Phân loại bằng từ khóa"}
         </span>
 
         <div className="ml-auto flex flex-wrap gap-2">
@@ -328,7 +322,7 @@ function FeedbackCard({ item }: { item: Feedback }) {
             className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
             title="Cho AI phân loại lại"
           >
-            ↻ Phân loại lại
+            Phân loại lại
           </button>
           <button
             disabled={pending}
