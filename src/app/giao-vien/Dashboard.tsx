@@ -300,7 +300,7 @@ function FeedbackCard({ item }: { item: Feedback }) {
           </span>
         ))}
         <span className="text-xs text-slate-400">
-          {item.aiSource === "gemini" ? "Phân loại bởi Gemini" : "Phân loại bằng từ khóa"}
+          {item.aiSource === "gemini" ? "Phân loại bởi AI" : "Phân loại bằng từ khóa"}
         </span>
 
         <div className="ml-auto flex flex-wrap gap-2">
