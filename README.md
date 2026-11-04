@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 🗣️ Hộp thư góp ý học sinh
 
-## Getting Started
+Web nhận góp ý **ẩn danh** của học sinh, dùng **Google Gemini** để tự động phân loại (chủ đề, cảm xúc, mức độ ưu tiên, tóm tắt) và có **trang giáo viên** để xem, lọc, xử lý.
 
-First, run the development server:
+| Trang | Đường dẫn | Mô tả |
+| --- | --- | --- |
+| Học sinh | `/` | Gửi góp ý ẩn danh |
+| Giáo viên | `/giao-vien` | Đăng nhập bằng mật khẩu, xem thống kê, lọc, đổi trạng thái, phân loại lại, xuất CSV |
+
+## Chạy thử trên máy
 
 ```bash
+npm install
+cp .env.example .env.local   # rồi điền GEMINI_API_KEY và TEACHER_PASSWORD
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Mở http://localhost:3000. Khi chạy dev mà chưa đặt `TEACHER_PASSWORD` thì mật khẩu mặc định là `giaovien123`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- Không có `GEMINI_API_KEY` → dùng bộ phân loại theo từ khóa (kém chính xác hơn).
+- Không có `DATABASE_URL` → dữ liệu lưu trong `.data/feedback.json`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Deploy lên Vercel
 
-## Learn More
+1. Đẩy code lên GitHub và import project vào Vercel (hoặc chạy `vercel`).
+2. Thêm database: **Vercel Dashboard → Storage → Neon (Postgres)** và kết nối với project (tự tạo `DATABASE_URL`). Bảng dữ liệu sẽ tự được tạo ở lần chạy đầu.
+3. Thêm biến môi trường: `GEMINI_API_KEY`, `TEACHER_PASSWORD`, `AUTH_SECRET` (chuỗi ngẫu nhiên dài).
+4. Deploy lại.
 
-To learn more about Next.js, take a look at the following resources:
+## Phân loại AI
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **Chủ đề:** Học tập, Cơ sở vật chất, Ngoại khóa, Bạn bè & bắt nạt, Tâm lý & sức khỏe, Nội quy, Căng tin & dịch vụ, Khác, Spam.
+- **Cảm xúc:** Tích cực / Trung lập / Tiêu cực.
+- **Ưu tiên:** Thấp / Trung bình / Cao / **Khẩn cấp** (bạo lực, bắt nạt nghiêm trọng, tự làm hại bản thân… được tô đỏ nổi bật).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Prompt và danh mục chỉnh trong `src/lib/ai.ts` và `src/lib/types.ts`.
