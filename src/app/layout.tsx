@@ -9,8 +9,9 @@ const font = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "Hộp thư góp ý học sinh",
-  description: "Gửi góp ý ẩn danh tới thầy cô – AI tự động phân loại",
+  title: "Hộp thư góp ý dành cho học sinh",
+  description:
+    "Hãy chia sẻ những điều em muốn nói tại đây. Thông tin người góp ý hoàn toàn ẩn danh, không thu thập tên, lớp hay địa chỉ IP.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

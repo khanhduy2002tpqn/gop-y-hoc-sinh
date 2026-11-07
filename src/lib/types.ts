@@ -1,15 +1,66 @@
 // Danh mục, cảm xúc, mức độ ưu tiên và trạng thái dùng chung cho toàn ứng dụng.
 
 export const CATEGORIES = {
-  hoc_tap: { label: "Học tập & giảng dạy", color: "bg-blue-100 text-blue-800", bar: "bg-blue-500" },
-  co_so_vat_chat: { label: "Cơ sở vật chất", color: "bg-amber-100 text-amber-800", bar: "bg-amber-500" },
-  ngoai_khoa: { label: "Hoạt động & ngoại khóa", color: "bg-green-100 text-green-800", bar: "bg-green-500" },
-  quan_he: { label: "Bạn bè & bắt nạt", color: "bg-rose-100 text-rose-800", bar: "bg-rose-500" },
-  tam_ly: { label: "Tâm lý & sức khỏe", color: "bg-purple-100 text-purple-800", bar: "bg-purple-500" },
-  ne_nep: { label: "Nội quy & nề nếp", color: "bg-slate-200 text-slate-800", bar: "bg-slate-500" },
-  dich_vu: { label: "Căng tin & dịch vụ", color: "bg-orange-100 text-orange-800", bar: "bg-orange-500" },
-  khac: { label: "Khác", color: "bg-gray-100 text-gray-700", bar: "bg-gray-400" },
-  spam: { label: "Spam / không phù hợp", color: "bg-zinc-200 text-zinc-600", bar: "bg-zinc-400" },
+  co_so_vat_chat: {
+    label: "Nhóm 1: Điều kiện cơ sở vật chất của nhà trường",
+    color: "bg-amber-100 text-amber-800",
+    bar: "bg-amber-500",
+  },
+  ung_xu_quan_he: {
+    label: "Nhóm 2: Văn hóa ứng xử, mối quan hệ với thầy cô, bạn bè",
+    color: "bg-rose-100 text-rose-800",
+    bar: "bg-rose-500",
+  },
+  tam_ly: {
+    label: "Nhóm 3: Sức khỏe tâm thần, tâm lý học đường",
+    color: "bg-purple-100 text-purple-800",
+    bar: "bg-purple-500",
+  },
+  the_chat_suc_khoe: {
+    label: "Nhóm 4: Các vấn đề liên quan đến thể chất, sức khỏe",
+    color: "bg-teal-100 text-teal-800",
+    bar: "bg-teal-500",
+  },
+  phuong_phap_day_hoc: {
+    label: "Nhóm 5: Phương pháp dạy học",
+    color: "bg-blue-100 text-blue-800",
+    bar: "bg-blue-500",
+  },
+  hoat_dong_giao_duc: {
+    label: "Nhóm 6: Các hoạt động giáo dục của nhà trường (phong trào, kỹ năng, CLB, ngoại khóa,…)",
+    color: "bg-green-100 text-green-800",
+    bar: "bg-green-500",
+  },
+  phong_trao_thi_dua: {
+    label: "Nhóm 7: Phong trào thi đua",
+    color: "bg-cyan-100 text-cyan-800",
+    bar: "bg-cyan-500",
+  },
+  cong_tac_doan: {
+    label: "Nhóm 8: Công tác Đoàn thanh niên",
+    color: "bg-indigo-100 text-indigo-800",
+    bar: "bg-indigo-500",
+  },
+  cong_tac_xa_hoi_ho_tro: {
+    label: "Nhóm 9: Công tác xã hội, tình nguyện,…, HS cần sự hỗ trợ về đời sống, điều kiện tài chính,…",
+    color: "bg-orange-100 text-orange-800",
+    bar: "bg-orange-500",
+  },
+  quan_tri_hanh_chinh: {
+    label: "Nhóm 10: Quản trị nhà trường, thủ tục hành chính",
+    color: "bg-slate-200 text-slate-800",
+    bar: "bg-slate-500",
+  },
+  khac: {
+    label: "Nhóm 11: Các nội dung khác",
+    color: "bg-gray-100 text-gray-700",
+    bar: "bg-gray-400",
+  },
+  spam: {
+    label: "Spam / không phù hợp",
+    color: "bg-zinc-200 text-zinc-600",
+    bar: "bg-zinc-400",
+  },
 } as const;
 
 export const SENTIMENTS = {
@@ -54,3 +105,18 @@ export interface Feedback extends Classification {
 
 export const MAX_CONTENT_LENGTH = 2000;
 export const MIN_CONTENT_LENGTH = 5;
+
+/** Ánh xạ mã danh mục cũ (nếu có dữ liệu cũ trong DB) sang danh mục mới. */
+const LEGACY_CATEGORY_MAP: Record<string, Category> = {
+  hoc_tap: "phuong_phap_day_hoc",
+  ngoai_khoa: "hoat_dong_giao_duc",
+  quan_he: "ung_xu_quan_he",
+  ne_nep: "quan_tri_hanh_chinh",
+  dich_vu: "co_so_vat_chat",
+};
+
+export function normalizeCategoryKey(raw: string): Category {
+  if (raw in CATEGORIES) return raw as Category;
+  if (raw in LEGACY_CATEGORY_MAP) return LEGACY_CATEGORY_MAP[raw];
+  return "khac";
+}

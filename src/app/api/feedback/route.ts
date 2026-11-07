@@ -32,7 +32,7 @@ export async function POST(request: Request) {
 
   const content = typeof body.content === "string" ? body.content.trim() : "";
   if (content.length < MIN_CONTENT_LENGTH) {
-    return NextResponse.json({ error: "Góp ý quá ngắn, bạn viết thêm một chút nhé." }, { status: 400 });
+    return NextResponse.json({ error: "Góp ý quá ngắn, em hãy viết thêm một chút nhé." }, { status: 400 });
   }
   if (content.length > MAX_CONTENT_LENGTH) {
     return NextResponse.json(
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
   if (rateLimited(ip)) {
     return NextResponse.json(
-      { error: "Bạn gửi hơi nhanh, vui lòng đợi một phút rồi thử lại." },
+      { error: "Em gửi hơi nhanh, vui lòng đợi một phút rồi thử lại nhé." },
       { status: 429 },
     );
   }

@@ -2,7 +2,7 @@ import "server-only";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { promises as fs } from "fs";
 import path from "path";
-import type { Classification, Feedback, Status } from "./types";
+import { normalizeCategoryKey, type Classification, type Feedback, type Status } from "./types";
 
 /**
  * Lớp lưu trữ:
@@ -50,7 +50,7 @@ function rowToFeedback(r: any): Feedback {
   return {
     id: r.id,
     content: r.content,
-    category: r.category,
+    category: normalizeCategoryKey(String(r.category ?? "")),
     sentiment: r.sentiment,
     priority: r.priority,
     summary: r.summary,
@@ -69,7 +69,8 @@ async function readFile(): Promise<Feedback[]> {
     throw new Error("Chưa cấu hình DATABASE_URL. Hãy kết nối Neon Postgres cho project trên Vercel.");
   }
   try {
-    return JSON.parse(await fs.readFile(DATA_FILE, "utf8"));
+    const raw: Feedback[] = JSON.parse(await fs.readFile(DATA_FILE, "utf8"));
+    return raw.map((item) => ({ ...item, category: normalizeCategoryKey(String(item.category ?? "")) }));
   } catch {
     return [];
   }

@@ -4,10 +4,11 @@ import { useState } from "react";
 import { MAX_CONTENT_LENGTH, MIN_CONTENT_LENGTH } from "@/lib/types";
 
 const SUGGESTIONS = [
-  "Bài tập về nhà môn ... hơi nhiều, em mong thầy cô ...",
-  "Quạt/điều hòa ở phòng học ... bị hỏng",
-  "Em muốn trường tổ chức thêm câu lạc bộ ...",
-  "Em cảm thấy áp lực vì ...",
+  "Điều kiện cơ sở vật chất ở phòng/khu vực ... cần khắc phục vì ...",
+  "Em mong thầy cô điều chỉnh phương pháp dạy học môn ...",
+  "Em muốn chia sẻ về tâm lý học đường / mối quan hệ với bạn bè ...",
+  "Em có đề xuất về hoạt động ngoại khóa / CLB / Đoàn thanh niên ...",
+  "Em mong nhận được sự hỗ trợ của nhà trường về ...",
 ];
 
 export default function FeedbackForm() {
@@ -20,7 +21,7 @@ export default function FeedbackForm() {
     e.preventDefault();
     setError(null);
     if (content.trim().length < MIN_CONTENT_LENGTH) {
-      setError("Góp ý quá ngắn, bạn viết thêm một chút nhé.");
+      setError("Góp ý quá ngắn, em hãy viết thêm một chút nhé.");
       return;
     }
     setState("sending");
@@ -43,9 +44,9 @@ export default function FeedbackForm() {
   if (state === "done") {
     return (
       <div className="rounded-2xl bg-white p-8 text-center shadow-lg ring-1 ring-slate-200">
-        <h2 className="text-xl font-bold text-slate-800">Cảm ơn bạn đã góp ý!</h2>
+        <h2 className="text-xl font-bold text-slate-800">Cảm ơn em đã chia sẻ!</h2>
         <p className="mt-2 text-slate-600">
-          Ý kiến của bạn đã được gửi ẩn danh tới thầy cô. Mọi góp ý đều được lắng nghe.
+          Ý kiến của em đã được gửi ẩn danh tới thầy cô và nhà trường. Mọi chia sẻ đều được trân trọng và lắng nghe.
         </p>
         <button
           onClick={() => setState("idle")}
@@ -59,11 +60,11 @@ export default function FeedbackForm() {
 
   return (
     <form onSubmit={onSubmit} className="rounded-2xl bg-white p-6 shadow-lg ring-1 ring-slate-200 sm:p-8">
-      <label htmlFor="content" className="block text-lg font-semibold text-slate-800">
-        Bạn muốn nói gì với thầy cô và nhà trường?
+      <label htmlFor="content" className="block text-base font-semibold text-slate-800">
+        Nội dung chia sẻ của em
       </label>
       <p className="mt-1 text-sm text-slate-500">
-        Học tập, cơ sở vật chất, bạn bè, cảm xúc của bạn... điều gì cũng được.
+        Cơ sở vật chất, văn hóa ứng xử, tâm lý - sức khỏe, phương pháp dạy học, hoạt động phong trào - Đoàn, hỗ trợ đời sống hay thủ tục hành chính...
       </p>
 
       <textarea
@@ -72,7 +73,7 @@ export default function FeedbackForm() {
         onChange={(e) => setContent(e.target.value)}
         maxLength={MAX_CONTENT_LENGTH}
         rows={7}
-        placeholder="Viết góp ý của bạn ở đây..."
+        placeholder="Viết những điều em muốn nói tại đây..."
         className="mt-4 w-full resize-y rounded-xl border border-slate-300 p-4 text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
       />
 
@@ -95,13 +96,13 @@ export default function FeedbackForm() {
               type="button"
               key={s}
               onClick={() => setContent(s)}
-              className="rounded-full bg-slate-100 px-3 py-1 hover:bg-indigo-50 hover:text-indigo-700"
+              className="rounded-full bg-slate-100 px-3 py-1 text-left hover:bg-indigo-50 hover:text-indigo-700"
             >
               {s.split(" ...")[0]}…
             </button>
           ))}
         </div>
-        <span>
+        <span className="ml-auto shrink-0">
           {content.length}/{MAX_CONTENT_LENGTH}
         </span>
       </div>
@@ -115,11 +116,6 @@ export default function FeedbackForm() {
       >
         {state === "sending" ? "Đang gửi..." : "Gửi góp ý ẩn danh"}
       </button>
-
-      <p className="mt-4 text-center text-xs text-slate-400">
-        Không thu thập tên, lớp hay địa chỉ IP. Nếu bạn đang gặp nguy hiểm, hãy nói ngay với thầy cô hoặc
-        gọi 111 (Tổng đài bảo vệ trẻ em).
-      </p>
     </form>
   );
 }

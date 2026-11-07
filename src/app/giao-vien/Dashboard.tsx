@@ -17,7 +17,11 @@ import { reclassify, removeFeedback, setStatus } from "./actions";
 type SortKey = "newest" | "oldest" | "priority";
 
 function Badge({ className, children }: { className: string; children: React.ReactNode }) {
-  return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${className}`}>{children}</span>;
+  return (
+    <span className={`inline-flex items-center rounded-lg px-2.5 py-0.5 text-xs font-medium leading-snug ${className}`}>
+      {children}
+    </span>
+  );
 }
 
 function formatDate(iso: string) {
@@ -130,24 +134,26 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
 
       {/* Biểu đồ danh mục */}
       <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-        <h2 className="font-semibold text-slate-800">Phân loại theo chủ đề (AI)</h2>
-        <div className="mt-4 space-y-2">
+        <h2 className="font-semibold text-slate-800">Phân loại theo nhóm nội dung (AI)</h2>
+        <div className="mt-4 space-y-1.5">
           {stats.byCategory.map(({ key, count }) => (
             <button
               key={key}
               onClick={() => setCategory(category === key ? "" : key)}
-              className={`flex w-full items-center gap-3 rounded-lg px-2 py-1 text-left text-sm hover:bg-slate-50 ${
-                category === key ? "bg-indigo-50" : ""
+              className={`block w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-slate-50 ${
+                category === key ? "bg-indigo-50 ring-1 ring-indigo-200" : ""
               }`}
             >
-              <span className="w-44 shrink-0 text-slate-600">{CATEGORIES[key].label}</span>
-              <span className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-slate-700">{CATEGORIES[key].label}</span>
+                <span className="shrink-0 font-semibold text-slate-800">{count}</span>
+              </div>
+              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
                 <span
-                  className={`block h-full rounded-full ${CATEGORIES[key].bar}`}
+                  className={`block h-full rounded-full transition-all ${CATEGORIES[key].bar}`}
                   style={{ width: `${(count / stats.max) * 100}%` }}
                 />
-              </span>
-              <span className="w-8 text-right font-medium text-slate-700">{count}</span>
+              </div>
             </button>
           ))}
         </div>
@@ -161,8 +167,12 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
           placeholder="Tìm kiếm nội dung..."
           className={`${selectCls} min-w-52 flex-1`}
         />
-        <select value={category} onChange={(e) => setCategory(e.target.value as Category | "")} className={selectCls}>
-          <option value="">Tất cả chủ đề</option>
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value as Category | "")}
+          className={`${selectCls} max-w-full sm:max-w-xs`}
+        >
+          <option value="">Tất cả nhóm nội dung</option>
           {Object.entries(CATEGORIES).map(([k, v]) => (
             <option key={k} value={k}>
               {v.label}
