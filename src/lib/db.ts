@@ -37,6 +37,12 @@ function ensureSchema() {
           ai_source   TEXT NOT NULL,
           created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
+      await sql()`
+        CREATE TABLE IF NOT EXISTS teacher_settings (
+          id          TEXT PRIMARY KEY,
+          data        JSONB NOT NULL,
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
     })().catch((e) => {
       schemaReady = null;
       throw e;
@@ -63,6 +69,7 @@ function rowToFeedback(r: any): Feedback {
 
 // ---------------- File JSON (local) ----------------
 const DATA_FILE = path.join(process.cwd(), ".data", "feedback.json");
+const SETTINGS_FILE = path.join(process.cwd(), ".data", "teacher-settings.json");
 
 async function readFile(): Promise<Feedback[]> {
   if (process.env.VERCEL) {
@@ -161,4 +168,31 @@ export async function deleteFeedback(id: string) {
 
 export function storageMode() {
   return useNeon ? "neon" : "file";
+}
+
+export async function readTeacherSettingsFromDb<T>(): Promise<T | null> {
+  if (useNeon) {
+    await ensureSchema();
+    const rows = await sql()`SELECT data FROM teacher_settings WHERE id = 'default' LIMIT 1`;
+    return (rows[0]?.data as T | undefined) ?? null;
+  }
+  try {
+    return JSON.parse(await fs.readFile(SETTINGS_FILE, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeTeacherSettingsToDb<T>(data: T): Promise<void> {
+  if (useNeon) {
+    await ensureSchema();
+    const json = JSON.stringify(data);
+    await sql()`
+      INSERT INTO teacher_settings (id, data, updated_at)
+      VALUES ('default', ${json}::jsonb, now())
+      ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`;
+    return;
+  }
+  await fs.mkdir(path.dirname(SETTINGS_FILE), { recursive: true });
+  await fs.writeFile(SETTINGS_FILE, JSON.stringify(data, null, 2), "utf8");
 }

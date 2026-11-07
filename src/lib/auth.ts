@@ -4,6 +4,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import {
   getAccountByUsername,
   getAllAccounts,
+  verifySecret,
   type SessionUser,
 } from "./teacher-config";
 
@@ -17,7 +18,7 @@ async function getSigningSecret(): Promise<string> {
   if (process.env.TEACHER_PASSWORD) return process.env.TEACHER_PASSWORD;
   const accounts = await getAllAccounts();
   const admin = accounts.find((a) => a.role === "admin");
-  if (admin?.password) return `gop-y-secret:${admin.password}`;
+  if (admin?.secretValue) return `gop-y-secret:${admin.secretValue}`;
   return process.env.NODE_ENV === "production" ? "" : "dev-local-signing-secret";
 }
 
@@ -40,14 +41,12 @@ export async function authenticateUser(
   username: string,
   password: string,
 ): Promise<SessionUser | null> {
-  const secretKey = await getSigningSecret();
-  if (!secretKey || !username.trim() || !password) return null;
+  if (!username.trim() || !password) return null;
 
   const account = await getAccountByUsername(username);
   if (!account) return null;
 
-  const ok = safeEqual(signWith(password, secretKey), signWith(account.password, secretKey));
-  if (!ok) return null;
+  if (!verifySecret(password, account.secretValue)) return null;
 
   return {
     username: account.username,

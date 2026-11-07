@@ -1,6 +1,8 @@
 import "server-only";
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
+import { readTeacherSettingsFromDb, writeTeacherSettingsToDb } from "./db";
 import { CATEGORIES, type Category } from "./types";
 
 export type UserRole = "admin" | "group";
@@ -14,94 +16,233 @@ export interface SessionUser {
 }
 
 export interface TeacherAccount extends SessionUser {
-  password: string;
+  /** Chuỗi băm scrypt:... hoặc mật khẩu gốc từ biến môi trường / file cục bộ */
+  secretValue: string;
 }
 
-interface RawGroupConfig {
+export interface StoredGroupSetting {
+  email: string;
+  username: string;
+  passwordHash: string;
+}
+
+export interface StoredTeacherSettings {
+  admin: {
+    username: string;
+    displayName: string;
+    passwordHash: string;
+  };
+  groups: Partial<Record<Category, StoredGroupSetting>>;
+}
+
+export interface AdminUiGroupItem {
+  category: Category;
+  label: string;
+  email: string;
+  username: string;
+  hasPassword: boolean;
+}
+
+export interface AdminUiSettings {
+  adminUsername: string;
+  adminDisplayName: string;
+  adminHasPassword: boolean;
+  groups: AdminUiGroupItem[];
+}
+
+interface RawFileGroupConfig {
   label?: string;
   email?: string;
   username?: string;
   password?: string;
 }
 
-interface RawTeacherConfig {
+interface RawFileTeacherConfig {
   admin?: {
     username?: string;
     password?: string;
     displayName?: string;
   };
-  groups?: Partial<Record<Category, RawGroupConfig>>;
+  groups?: Partial<Record<Category, RawFileGroupConfig>>;
 }
 
-const CONFIG_PATH = path.join(process.cwd(), "config", "teachers.json");
+export const GROUP_CATEGORIES: Category[] = (Object.keys(CATEGORIES) as Category[]).filter(
+  (k) => k !== "spam",
+);
 
-export async function readRawTeacherConfig(): Promise<RawTeacherConfig> {
+const LOCAL_SEED_PATH = path.join(process.cwd(), "config", "teachers.json");
+
+export function hashPassword(plain: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const derived = scryptSync(plain, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifySecret(input: string, stored: string): boolean {
+  if (!input || !stored) return false;
+  if (stored.startsWith("scrypt:")) {
+    const parts = stored.split(":");
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    try {
+      const expected = Buffer.from(expectedHex, "hex");
+      const actual = scryptSync(input, salt, expected.length);
+      return expected.length === actual.length && timingSafeEqual(expected, actual);
+    } catch {
+      return false;
+    }
+  }
+
+  const key = "gop-y-plain-compare";
+  const a = Buffer.from(createHmac("sha256", key).update(input).digest("hex"));
+  const b = Buffer.from(createHmac("sha256", key).update(stored).digest("hex"));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function sanitizeSeedPassword(pw: string | undefined): string {
+  if (!pw) return "";
+  if (pw === "change_me") return "";
+  if (process.env.NODE_ENV === "production") {
+    if (pw === "admin123" || /^nhom\d+_123$/.test(pw)) return "";
+  }
+  return pw;
+}
+
+async function readLocalSeedFile(): Promise<RawFileTeacherConfig> {
   if (process.env.TEACHERS_CONFIG_JSON?.trim()) {
     try {
-      return JSON.parse(process.env.TEACHERS_CONFIG_JSON) as RawTeacherConfig;
+      return JSON.parse(process.env.TEACHERS_CONFIG_JSON) as RawFileTeacherConfig;
     } catch {
-      console.error("[teacher-config] TEACHERS_CONFIG_JSON không đúng định dạng JSON.");
+      // Bỏ qua nếu JSON lỗi
     }
   }
   try {
-    const text = await fs.readFile(CONFIG_PATH, "utf8");
-    return JSON.parse(text) as RawTeacherConfig;
+    const text = await fs.readFile(LOCAL_SEED_PATH, "utf8");
+    return JSON.parse(text) as RawFileTeacherConfig;
   } catch {
     return {};
   }
 }
 
+interface EffectiveGroupConfig {
+  category: Category;
+  label: string;
+  email: string;
+  username: string;
+  secretValue: string;
+}
+
+interface EffectiveConfig {
+  admin: {
+    username: string;
+    displayName: string;
+    secretValue: string;
+  };
+  groups: EffectiveGroupConfig[];
+}
+
+async function loadEffectiveConfig(): Promise<EffectiveConfig> {
+  let dbData: StoredTeacherSettings | null = null;
+  try {
+    dbData = await readTeacherSettingsFromDb<StoredTeacherSettings>();
+  } catch (err) {
+    console.error("[teacher-config] Không đọc được teacher_settings từ DB:", err);
+  }
+
+  const seed = await readLocalSeedFile();
+
+  const adminUsername = (
+    dbData?.admin?.username ||
+    process.env.ADMIN_USERNAME ||
+    seed.admin?.username ||
+    "admin"
+  ).trim();
+
+  const adminDisplayName = (
+    dbData?.admin?.displayName ||
+    seed.admin?.displayName ||
+    "Quản trị viên (Tất cả các nhóm)"
+  ).trim();
+
+  const adminSecret =
+    dbData?.admin?.passwordHash ||
+    process.env.ADMIN_PASSWORD ||
+    process.env.TEACHER_PASSWORD ||
+    sanitizeSeedPassword(seed.admin?.password) ||
+    (process.env.NODE_ENV === "production" ? "" : "giaovien123");
+
+  const groups: EffectiveGroupConfig[] = GROUP_CATEGORIES.map((category, idx) => {
+    const defaultUsername = `nhom${idx + 1}`;
+    const fromDb = dbData?.groups?.[category];
+    const fromSeed = seed.groups?.[category];
+    const envEmail = process.env[`GROUP_EMAIL_${category.toUpperCase()}`]?.trim();
+
+    const email = (fromDb ? fromDb.email : envEmail || fromSeed?.email || "").trim();
+    const username = (fromDb?.username || fromSeed?.username || defaultUsername).trim();
+    const secretValue = fromDb
+      ? fromDb.passwordHash
+      : sanitizeSeedPassword(fromSeed?.password);
+
+    return {
+      category,
+      label: CATEGORIES[category].label,
+      email,
+      username,
+      secretValue,
+    };
+  });
+
+  return {
+    admin: {
+      username: adminUsername,
+      displayName: adminDisplayName,
+      secretValue: adminSecret,
+    },
+    groups,
+  };
+}
+
 export async function getAllAccounts(): Promise<TeacherAccount[]> {
-  const raw = await readRawTeacherConfig();
+  const effective = await loadEffectiveConfig();
   const accountsByUsername = new Map<string, TeacherAccount>();
 
-  const adminUsername = (process.env.ADMIN_USERNAME || raw.admin?.username || "admin").trim();
-  const adminPassword =
-    process.env.ADMIN_PASSWORD || raw.admin?.password || process.env.TEACHER_PASSWORD || "";
-  const adminDisplayName = (raw.admin?.displayName || "Quản trị viên").trim();
-
-  if (adminUsername && adminPassword) {
-    accountsByUsername.set(adminUsername.toLowerCase(), {
-      username: adminUsername,
-      password: adminPassword,
-      displayName: adminDisplayName,
+  if (effective.admin.username && effective.admin.secretValue) {
+    accountsByUsername.set(effective.admin.username.toLowerCase(), {
+      username: effective.admin.username,
+      secretValue: effective.admin.secretValue,
+      displayName: effective.admin.displayName,
       role: "admin",
       categories: [],
     });
   }
 
-  const groups = raw.groups ?? {};
-  for (const key of Object.keys(CATEGORIES) as Category[]) {
-    if (key === "spam") continue;
-    const g = groups[key];
-    if (!g) continue;
-    const username = (g.username ?? "").trim();
-    const password = g.password ?? "";
-    if (!username || !password) continue;
-
-    const norm = username.toLowerCase();
+  for (const g of effective.groups) {
+    if (!g.username) continue;
+    const norm = g.username.toLowerCase();
     const existing = accountsByUsername.get(norm);
-    const groupLabel = CATEGORIES[key].label;
 
     if (existing && existing.role === "group") {
-      if (!existing.categories.includes(key)) {
-        existing.categories.push(key);
+      if (!existing.categories.includes(g.category)) {
+        existing.categories.push(g.category);
         existing.displayName = existing.categories
           .map((c) => CATEGORIES[c].label.split(":")[0])
           .join(", ");
       }
-    } else if (!existing) {
+      if (!existing.secretValue && g.secretValue) {
+        existing.secretValue = g.secretValue;
+      }
+    } else if (!existing && g.secretValue) {
       accountsByUsername.set(norm, {
-        username,
-        password,
-        displayName: g.label?.trim() || groupLabel,
+        username: g.username,
+        secretValue: g.secretValue,
+        displayName: g.label,
         role: "group",
-        categories: [key],
+        categories: [g.category],
       });
     }
   }
 
-  return Array.from(accountsByUsername.values());
+  return Array.from(accountsByUsername.values()).filter((a) => Boolean(a.secretValue));
 }
 
 export async function getAccountByUsername(username: string): Promise<TeacherAccount | null> {
@@ -111,25 +252,133 @@ export async function getAccountByUsername(username: string): Promise<TeacherAcc
   return all.find((a) => a.username.toLowerCase() === norm) ?? null;
 }
 
-export async function getGroupRecipients(category: Category): Promise<string[]> {
-  if (category === "spam") return [];
-  const envKey = `GROUP_EMAIL_${category.toUpperCase()}`;
-  const envVal = process.env[envKey]?.trim();
-  const raw = await readRawTeacherConfig();
-  const rawEmail = envVal || raw.groups?.[category]?.email || "";
-
+export function parseEmailList(rawEmail: string): string[] {
   return rawEmail
     .split(/[,;\s]+/)
     .map((e) => e.trim())
     .filter((e) => e.includes("@") && !e.toLowerCase().endsWith("@example.com"));
 }
 
+export async function getGroupRecipients(category: Category): Promise<string[]> {
+  if (category === "spam") return [];
+  const effective = await loadEffectiveConfig();
+  const group = effective.groups.find((g) => g.category === category);
+  return parseEmailList(group?.email || "");
+}
+
 export async function countConfiguredGroupEmails(): Promise<{ configured: number; total: number }> {
-  const keys = (Object.keys(CATEGORIES) as Category[]).filter((k) => k !== "spam");
-  let configured = 0;
-  for (const k of keys) {
-    const list = await getGroupRecipients(k);
-    if (list.length > 0) configured += 1;
+  const effective = await loadEffectiveConfig();
+  const configured = effective.groups.filter((g) => parseEmailList(g.email).length > 0).length;
+  return { configured, total: effective.groups.length };
+}
+
+export async function getAdminUiSettings(): Promise<AdminUiSettings> {
+  const effective = await loadEffectiveConfig();
+  return {
+    adminUsername: effective.admin.username,
+    adminDisplayName: effective.admin.displayName,
+    adminHasPassword: Boolean(effective.admin.secretValue),
+    groups: effective.groups.map((g) => ({
+      category: g.category,
+      label: g.label,
+      email: g.email,
+      username: g.username,
+      hasPassword: Boolean(g.secretValue),
+    })),
+  };
+}
+
+export interface SaveSettingsPayload {
+  adminUsername: string;
+  adminNewPassword?: string;
+  groups: Record<
+    string,
+    {
+      email: string;
+      username: string;
+      newPassword?: string;
+      clearPassword?: boolean;
+    }
+  >;
+}
+
+export async function saveSettingsFromAdmin(payload: SaveSettingsPayload): Promise<SessionUser> {
+  const existingDb = await readTeacherSettingsFromDb<StoredTeacherSettings>();
+  const currentEffective = await loadEffectiveConfig();
+
+  const adminUsername = payload.adminUsername.trim() || "admin";
+  const adminNorm = adminUsername.toLowerCase();
+
+  let adminPasswordHash = existingDb?.admin?.passwordHash ?? "";
+  if (payload.adminNewPassword && payload.adminNewPassword.trim().length > 0) {
+    if (payload.adminNewPassword.trim().length < 4) {
+      throw new Error("Mật khẩu Admin phải có ít nhất 4 ký tự.");
+    }
+    adminPasswordHash = hashPassword(payload.adminNewPassword.trim());
+  } else if (!adminPasswordHash && currentEffective.admin.secretValue) {
+    // Giữ nguyên mật khẩu hiện có nếu lưu lần đầu vào DB
+    adminPasswordHash = currentEffective.admin.secretValue.startsWith("scrypt:")
+      ? currentEffective.admin.secretValue
+      : hashPassword(currentEffective.admin.secretValue);
   }
-  return { configured, total: keys.length };
+
+  const nextGroups: Partial<Record<Category, StoredGroupSetting>> = {};
+
+  for (let i = 0; i < GROUP_CATEGORIES.length; i++) {
+    const cat = GROUP_CATEGORIES[i];
+    const input = payload.groups[cat];
+    const prevEffective = currentEffective.groups.find((g) => g.category === cat);
+    const prevDb = existingDb?.groups?.[cat];
+
+    const username = (input?.username ?? prevEffective?.username ?? `nhom${i + 1}`).trim();
+    if (!username) {
+      throw new Error(`Tên đăng nhập của Nhóm ${i + 1} không được để trống.`);
+    }
+    if (username.toLowerCase() === adminNorm) {
+      throw new Error(
+        `Tên đăng nhập của Nhóm ${i + 1} ("${username}") không được trùng với tài khoản Admin.`,
+      );
+    }
+
+    const email = (input?.email ?? "").trim();
+    let passwordHash = prevDb?.passwordHash ?? "";
+    if (!passwordHash && prevEffective?.secretValue) {
+      passwordHash = prevEffective.secretValue.startsWith("scrypt:")
+        ? prevEffective.secretValue
+        : hashPassword(prevEffective.secretValue);
+    }
+
+    if (input?.clearPassword) {
+      passwordHash = "";
+    } else if (input?.newPassword && input.newPassword.trim().length > 0) {
+      if (input.newPassword.trim().length < 4) {
+        throw new Error(`Mật khẩu của Nhóm ${i + 1} phải có ít nhất 4 ký tự.`);
+      }
+      passwordHash = hashPassword(input.newPassword.trim());
+    }
+
+    nextGroups[cat] = {
+      email,
+      username,
+      passwordHash,
+    };
+  }
+
+  const toStore: StoredTeacherSettings = {
+    admin: {
+      username: adminUsername,
+      displayName: currentEffective.admin.displayName,
+      passwordHash: adminPasswordHash,
+    },
+    groups: nextGroups,
+  };
+
+  await writeTeacherSettingsToDb(toStore);
+
+  return {
+    username: adminUsername,
+    displayName: currentEffective.admin.displayName,
+    role: "admin",
+    categories: [],
+  };
 }

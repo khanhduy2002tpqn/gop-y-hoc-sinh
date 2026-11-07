@@ -1,10 +1,38 @@
 import "server-only";
 import nodemailer from "nodemailer";
-import { CATEGORIES, PRIORITIES, SENTIMENTS, type Feedback } from "./types";
-import { getGroupRecipients } from "./teacher-config";
+import { CATEGORIES, PRIORITIES, SENTIMENTS, type Category, type Feedback } from "./types";
+import { getGroupRecipients, parseEmailList } from "./teacher-config";
 
 export function isMailConfigured(): boolean {
   return Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+}
+
+export function getConfiguredSmtpSender(): string | null {
+  const user = process.env.SMTP_USER?.trim();
+  return user && process.env.SMTP_PASS?.trim() ? user : null;
+}
+
+function createSmtpTransporter() {
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const rawPass = process.env.SMTP_PASS?.trim();
+  if (!smtpUser || !rawPass) {
+    throw new Error("Chưa cấu hình SMTP_USER và SMTP_PASS trong .env.local (hoặc trên Vercel).");
+  }
+
+  const host = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
+  const port = Number(process.env.SMTP_PORT || 465);
+  const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465;
+  const pass = host.toLowerCase().includes("gmail") ? rawPass.replace(/\s+/g, "") : rawPass;
+  const from = process.env.SMTP_FROM?.trim() || `"Hộp thư góp ý học sinh" <${smtpUser}>`;
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user: smtpUser, pass },
+  });
+
+  return { transporter, from };
 }
 
 function escapeHtml(input: string): string {
@@ -40,26 +68,14 @@ export async function sendGroupNotificationEmail(
     return { sent: false, reason: "no_recipient" };
   }
 
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const rawPass = process.env.SMTP_PASS?.trim();
-  if (!smtpUser || !rawPass) {
+  if (!isMailConfigured()) {
     console.info(
       `[mail] Chưa cấu hình SMTP_USER / SMTP_PASS – bỏ qua gửi thông báo cho ${feedback.category}.`,
     );
     return { sent: false, reason: "smtp_not_configured" };
   }
 
-  const host = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
-  const port = Number(process.env.SMTP_PORT || 465);
-  const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465;
-  const pass = host.toLowerCase().includes("gmail") ? rawPass.replace(/\s+/g, "") : rawPass;
-
-  const transporter = nodemailer.createTransport({
-    host,
-    port,
-    secure,
-    auth: { user: smtpUser, pass },
-  });
+  const { transporter, from } = createSmtpTransporter();
 
   const categoryLabel = CATEGORIES[feedback.category]?.label ?? feedback.category;
   const priorityLabel = PRIORITIES[feedback.priority]?.label ?? feedback.priority;
@@ -144,8 +160,6 @@ export async function sendGroupNotificationEmail(
     </div>
   `;
 
-  const from = process.env.SMTP_FROM?.trim() || `"Hộp thư góp ý học sinh" <${smtpUser}>`;
-
   await transporter.sendMail({
     from,
     to: recipients.join(", "),
@@ -155,4 +169,52 @@ export async function sendGroupNotificationEmail(
   });
 
   return { sent: true };
+}
+
+export async function sendTestEmailToGroup(
+  rawEmail: string,
+  category: Category,
+  originUrl?: string,
+): Promise<{ recipients: string[] }> {
+  const recipients = parseEmailList(rawEmail);
+  if (recipients.length === 0) {
+    throw new Error("Vui lòng nhập ít nhất một địa chỉ email hợp lệ trước khi gửi thử.");
+  }
+
+  const { transporter, from } = createSmtpTransporter();
+  const categoryLabel = CATEGORIES[category]?.label ?? category;
+  const nowStr = formatVietnamTime(new Date().toISOString());
+  const baseUrl = (process.env.APP_URL || originUrl || "").replace(/\/+$/, "");
+  const dashboardUrl = baseUrl ? `${baseUrl}/giao-vien` : "";
+
+  await transporter.sendMail({
+    from,
+    to: recipients.join(", "),
+    subject: `[Kiểm tra kết nối] ${categoryLabel}`,
+    text: [
+      "HỘP THƯ GÓP Ý DÀNH CHO HỌC SINH",
+      "----------------------------------------",
+      `Đây là email kiểm tra cấu hình thông báo cho: ${categoryLabel}`,
+      `Thời gian gửi thử: ${nowStr}`,
+      "",
+      "Nếu thầy/cô nhận được email này, hệ thống gửi thông báo tự động đã hoạt động chính xác.",
+      ...(dashboardUrl ? [`Trang giáo viên: ${dashboardUrl}`] : []),
+    ].join("\n"),
+    html: `
+      <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;padding:20px;color:#1e293b;line-height:1.6;">
+        <div style="border:1px solid #e2e8f0;border-radius:12px;padding:24px;background:#ffffff;">
+          <h2 style="margin:0 0 8px 0;font-size:18px;color:#0f172a;">Kiểm tra gửi email thành công</h2>
+          <p style="margin:0 0 12px 0;font-size:14px;color:#475569;">
+            Địa chỉ email này đã được cấu hình để nhận thông báo tự động cho nhóm:
+          </p>
+          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;font-weight:600;color:#0f172a;margin-bottom:16px;">
+            ${escapeHtml(categoryLabel)}
+          </div>
+          <p style="margin:0;font-size:13px;color:#64748b;">Thời gian kiểm tra: ${escapeHtml(nowStr)}</p>
+        </div>
+      </div>
+    `,
+  });
+
+  return { recipients };
 }

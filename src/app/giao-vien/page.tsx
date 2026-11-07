@@ -52,6 +52,7 @@ async function TeacherContent() {
   }
 
   const warnings: string[] = [];
+  let showConfigHint = false;
   if (session.role === "admin") {
     if (!isAiConfigured()) {
       warnings.push("Chưa cấu hình GEMINI_API_KEY – đang dùng phân loại theo từ khóa (kém chính xác hơn).");
@@ -61,14 +62,12 @@ async function TeacherContent() {
     }
     if (!isMailConfigured()) {
       warnings.push(
-        "Chưa cấu hình SMTP_USER và SMTP_PASS trong .env.local – tính năng gửi email thông báo tự động cho từng nhóm đang tắt.",
+        "Chưa cấu hình SMTP_USER và SMTP_PASS trong .env.local (hoặc trên Vercel) – tính năng gửi email thông báo tự động cho từng nhóm đang tắt.",
       );
     } else {
       const emailStats = await countConfiguredGroupEmails();
       if (emailStats.configured === 0) {
-        warnings.push(
-          "Đã bật Gmail SMTP nhưng chưa điền địa chỉ email nhận cho các nhóm trong file config/teachers.json.",
-        );
+        showConfigHint = true;
       }
     }
   }
@@ -85,7 +84,15 @@ async function TeacherContent() {
               {session.role === "admin" ? "Quản trị viên (Xem tất cả nhóm)" : session.displayName}
             </p>
           </div>
-          <div className="flex items-center gap-4 text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            {session.role === "admin" && (
+              <Link
+                href="/giao-vien/cau-hinh"
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700"
+              >
+                Cấu hình nhóm & Email
+              </Link>
+            )}
             <Link href="/" className="text-slate-500 hover:text-indigo-600">
               Trang học sinh
             </Link>
@@ -99,12 +106,21 @@ async function TeacherContent() {
       </header>
 
       <div className="mx-auto max-w-6xl px-4 py-6">
-        {warnings.length > 0 && (
+        {(warnings.length > 0 || showConfigHint) && (
           <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
             <ul className="list-inside list-disc space-y-1">
               {warnings.map((w) => (
                 <li key={w}>{w}</li>
               ))}
+              {showConfigHint && (
+                <li>
+                  Đã bật Gmail SMTP nhưng chưa nhập địa chỉ email nhận cho các nhóm. Hãy bấm vào{" "}
+                  <Link href="/giao-vien/cau-hinh" className="font-semibold underline">
+                    Cấu hình nhóm & Email
+                  </Link>{" "}
+                  để điền.
+                </li>
+              )}
             </ul>
           </div>
         )}
