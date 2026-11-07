@@ -278,7 +278,7 @@ export default function ConfigForm({
                         type="text"
                         value={d.email}
                         onChange={(e) => updateGroup(g.category, { email: e.target.value })}
-                        placeholder="Ví dụ: giaovien@gmail.com"
+                        placeholder="Nhập email nhận thông báo"
                         className={inputCls}
                       />
                       <button

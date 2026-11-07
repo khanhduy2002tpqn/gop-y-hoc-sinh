@@ -31,7 +31,7 @@ export default function LoginForm({ notConfigured }: { notConfigured: boolean })
                 required
                 autoFocus
                 autoComplete="username"
-                placeholder="Ví dụ: admin hoặc nhom1"
+                placeholder="Nhập tên đăng nhập"
                 className="w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
               />
             </div>
