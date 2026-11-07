@@ -43,3 +43,7 @@ next-env.d.ts
 # du lieu local
 /.data
 !.env.example
+
+# cau hinh tai khoan va email nhom (khong dua len git)
+/config/*
+!/config/teachers.example.json

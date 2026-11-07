@@ -1,8 +1,8 @@
 {
-  "_huong_dan": "Chỉnh sửa tài khoản admin, tài khoản từng nhóm (username, password) và email nhận thông báo của từng nhóm tại đây. Nếu một nhóm gửi cho nhiều email, ngăn cách bằng dấu phẩy (ví dụ: gv1@gmail.com, gv2@gmail.com). Cấu hình Gmail dùng để gửi thư tại file .env.local (SMTP_USER và SMTP_PASS).",
+  "_huong_dan": "Sao chép file này thành config/teachers.json rồi điền mật khẩu thật và địa chỉ email nhận thông báo của từng nhóm. Nếu một nhóm gửi cho nhiều email, ngăn cách bằng dấu phẩy.",
   "admin": {
     "username": "admin",
-    "password": "admin123",
+    "password": "change_me",
     "displayName": "Quản trị viên (Tất cả các nhóm)"
   },
   "groups": {
@@ -10,67 +10,67 @@
       "label": "Nhóm 1: Điều kiện cơ sở vật chất của nhà trường",
       "email": "",
       "username": "nhom1",
-      "password": "nhom1_123"
+      "password": "change_me"
     },
     "ung_xu_quan_he": {
       "label": "Nhóm 2: Văn hóa ứng xử, mối quan hệ với thầy cô, bạn bè",
       "email": "",
       "username": "nhom2",
-      "password": "nhom2_123"
+      "password": "change_me"
     },
     "tam_ly": {
       "label": "Nhóm 3: Sức khỏe tâm thần, tâm lý học đường",
       "email": "",
       "username": "nhom3",
-      "password": "nhom3_123"
+      "password": "change_me"
     },
     "the_chat_suc_khoe": {
       "label": "Nhóm 4: Các vấn đề liên quan đến thể chất, sức khỏe",
       "email": "",
       "username": "nhom4",
-      "password": "nhom4_123"
+      "password": "change_me"
     },
     "phuong_phap_day_hoc": {
       "label": "Nhóm 5: Phương pháp dạy học",
       "email": "",
       "username": "nhom5",
-      "password": "nhom5_123"
+      "password": "change_me"
     },
     "hoat_dong_giao_duc": {
       "label": "Nhóm 6: Các hoạt động giáo dục của nhà trường (phong trào, kỹ năng, CLB, ngoại khóa,…)",
       "email": "",
       "username": "nhom6",
-      "password": "nhom6_123"
+      "password": "change_me"
     },
     "phong_trao_thi_dua": {
       "label": "Nhóm 7: Phong trào thi đua",
       "email": "",
       "username": "nhom7",
-      "password": "nhom7_123"
+      "password": "change_me"
     },
     "cong_tac_doan": {
       "label": "Nhóm 8: Công tác Đoàn thanh niên",
       "email": "",
       "username": "nhom8",
-      "password": "nhom8_123"
+      "password": "change_me"
     },
     "cong_tac_xa_hoi_ho_tro": {
       "label": "Nhóm 9: Công tác xã hội, tình nguyện,…, HS cần sự hỗ trợ về đời sống, điều kiện tài chính,…",
       "email": "",
       "username": "nhom9",
-      "password": "nhom9_123"
+      "password": "change_me"
     },
     "quan_tri_hanh_chinh": {
       "label": "Nhóm 10: Quản trị nhà trường, thủ tục hành chính",
       "email": "",
       "username": "nhom10",
-      "password": "nhom10_123"
+      "password": "change_me"
     },
     "khac": {
       "label": "Nhóm 11: Các nội dung khác",
       "email": "",
       "username": "nhom11",
-      "password": "nhom11_123"
+      "password": "change_me"
     }
   }
 }

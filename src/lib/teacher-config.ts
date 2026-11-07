@@ -1,7 +1,6 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
-import bundledConfig from "../../config/teachers.json";
 import { CATEGORIES, type Category } from "./types";
 
 export type UserRole = "admin" | "group";
@@ -37,11 +36,18 @@ interface RawTeacherConfig {
 const CONFIG_PATH = path.join(process.cwd(), "config", "teachers.json");
 
 export async function readRawTeacherConfig(): Promise<RawTeacherConfig> {
+  if (process.env.TEACHERS_CONFIG_JSON?.trim()) {
+    try {
+      return JSON.parse(process.env.TEACHERS_CONFIG_JSON) as RawTeacherConfig;
+    } catch {
+      console.error("[teacher-config] TEACHERS_CONFIG_JSON không đúng định dạng JSON.");
+    }
+  }
   try {
     const text = await fs.readFile(CONFIG_PATH, "utf8");
     return JSON.parse(text) as RawTeacherConfig;
   } catch {
-    return bundledConfig as RawTeacherConfig;
+    return {};
   }
 }
 
