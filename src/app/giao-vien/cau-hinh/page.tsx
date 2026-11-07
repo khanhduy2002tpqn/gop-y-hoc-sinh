@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Suspense } from "react";
-import { connection } from "next/server";
 import { getSession } from "@/lib/auth";
 import { getConfiguredSmtpSender } from "@/lib/mail";
 import { getCurrentSchool } from "@/lib/school";
@@ -10,23 +8,19 @@ import { getAdminUiSettings } from "@/lib/teacher-config";
 import { logout } from "../actions";
 import ConfigForm from "./ConfigForm";
 
-export const metadata: Metadata = {
-  title: "Cấu hình nhóm & Email – Trang giáo viên",
-  robots: { index: false },
-};
+export const dynamic = "force-dynamic";
 
-export default function TeacherConfigPage() {
-  return (
-    <Suspense
-      fallback={<main className="flex flex-1 items-center justify-center text-slate-400">Đang tải...</main>}
-    >
-      <TeacherConfigContent />
-    </Suspense>
-  );
+export async function generateMetadata(): Promise<Metadata> {
+  const school = await getCurrentSchool();
+  return {
+    title: school.name
+      ? `Cấu hình nhóm & Email – ${school.name}`
+      : "Cấu hình nhóm & Email – Trang giáo viên",
+    robots: { index: false },
+  };
 }
 
-async function TeacherConfigContent() {
-  await connection();
+export default async function TeacherConfigPage() {
   const school = await getCurrentSchool();
   const session = await getSession();
   if (!session || session.role !== "admin") {

@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Suspense } from "react";
-import { connection } from "next/server";
 import { getSession, hasAnyAccountConfigured } from "@/lib/auth";
 import { listFeedback, storageMode } from "@/lib/db";
 import { isAiConfigured } from "@/lib/ai";
@@ -12,24 +10,19 @@ import LoginForm from "./LoginForm";
 import Dashboard from "./Dashboard";
 import { logout } from "./actions";
 
-export const metadata: Metadata = {
-  title: "Trang giáo viên – Hộp thư góp ý dành cho học sinh",
-  robots: { index: false },
-};
+export const dynamic = "force-dynamic";
 
-export default function TeacherPage() {
-  // Phần đọc cookie/dữ liệu chạy theo từng request, bọc trong Suspense (Cache Components).
-  return (
-    <Suspense
-      fallback={<main className="flex flex-1 items-center justify-center text-slate-400">Đang tải...</main>}
-    >
-      <TeacherContent />
-    </Suspense>
-  );
+export async function generateMetadata(): Promise<Metadata> {
+  const school = await getCurrentSchool();
+  return {
+    title: school.name
+      ? `Trang giáo viên – ${school.name}`
+      : "Trang giáo viên – Hộp thư góp ý dành cho học sinh",
+    robots: { index: false },
+  };
 }
 
-async function TeacherContent() {
-  await connection();
+export default async function TeacherPage() {
   const school = await getCurrentSchool();
   const session = await getSession();
   if (!session) {

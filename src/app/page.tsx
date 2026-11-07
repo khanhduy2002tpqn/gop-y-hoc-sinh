@@ -1,28 +1,31 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { Suspense } from "react";
-import { connection } from "next/server";
 import FeedbackForm from "@/components/FeedbackForm";
 import { getCurrentSchool } from "@/lib/school";
 
-async function SchoolBanner() {
-  await connection();
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
   const school = await getCurrentSchool();
-  if (!school.name) return null;
-  return (
-    <div className="mb-3 inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-4 py-1 text-sm font-semibold text-indigo-700">
-      {school.name}
-    </div>
-  );
+  return {
+    title: school.name
+      ? `Hộp thư góp ý dành cho học sinh – ${school.name}`
+      : "Hộp thư góp ý dành cho học sinh",
+  };
 }
 
-export default function Home() {
+export default async function Home() {
+  const school = await getCurrentSchool();
+
   return (
     <main className="flex-1 bg-gradient-to-b from-indigo-50 via-white to-white">
       <div className="mx-auto max-w-2xl px-4 py-12 sm:py-16">
         <header className="text-center">
-          <Suspense fallback={null}>
-            <SchoolBanner />
-          </Suspense>
+          {school.name && (
+            <div className="mb-3 inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-4 py-1 text-sm font-semibold text-indigo-700">
+              {school.name}
+            </div>
+          )}
 
           <h1 className="text-balance text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
             Hộp thư góp ý dành cho học sinh
