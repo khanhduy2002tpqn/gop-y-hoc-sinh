@@ -17,6 +17,10 @@ export const KNOWN_SCHOOLS: Record<string, SchoolInfo> = {
     id: "nguyen-khuyen",
     name: "Trường THPT Nguyễn Khuyến",
   },
+  "tran-phu": {
+    id: "tran-phu",
+    name: "Trường THPT Trần Phú",
+  },
 };
 
 function sanitizeSchoolId(raw: string): string {
@@ -84,6 +88,9 @@ export function resolveSchoolFromHost(rawHost: string | null | undefined): Schoo
   }
   if (host.includes("nguyen-khuyen") || host.includes("nguyenkhuyen")) {
     return KNOWN_SCHOOLS["nguyen-khuyen"];
+  }
+  if (host.includes("tran-phu") || host.includes("tranphu")) {
+    return KNOWN_SCHOOLS["tran-phu"];
   }
 
   return { id: "default", name: (process.env.SCHOOL_NAME ?? "").trim() };
