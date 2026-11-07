@@ -3,14 +3,6 @@
 import { useState } from "react";
 import { MAX_CONTENT_LENGTH, MIN_CONTENT_LENGTH } from "@/lib/types";
 
-const SUGGESTIONS = [
-  "Điều kiện cơ sở vật chất ở phòng/khu vực ... cần khắc phục vì ...",
-  "Em mong thầy cô điều chỉnh phương pháp dạy học môn ...",
-  "Em muốn chia sẻ về tâm lý học đường / mối quan hệ với bạn bè ...",
-  "Em có đề xuất về hoạt động ngoại khóa / CLB / Đoàn thanh niên ...",
-  "Em mong nhận được sự hỗ trợ của nhà trường về ...",
-];
-
 export default function FeedbackForm() {
   const [content, setContent] = useState("");
   const [website, setWebsite] = useState(""); // honeypot
@@ -89,22 +81,8 @@ export default function FeedbackForm() {
         aria-hidden="true"
       />
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <div className="flex flex-wrap gap-2">
-          {SUGGESTIONS.map((s) => (
-            <button
-              type="button"
-              key={s}
-              onClick={() => setContent(s)}
-              className="rounded-full bg-slate-100 px-3 py-1 text-left hover:bg-indigo-50 hover:text-indigo-700"
-            >
-              {s.split(" ...")[0]}…
-            </button>
-          ))}
-        </div>
-        <span className="ml-auto shrink-0">
-          {content.length}/{MAX_CONTENT_LENGTH}
-        </span>
+      <div className="mt-2 text-right text-xs text-slate-400">
+        {content.length}/{MAX_CONTENT_LENGTH}
       </div>
 
       {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -112,7 +90,7 @@ export default function FeedbackForm() {
       <button
         type="submit"
         disabled={state === "sending"}
-        className="mt-6 w-full rounded-xl bg-indigo-600 py-3 text-lg font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
+        className="mt-4 w-full rounded-xl bg-indigo-600 py-3 text-lg font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
       >
         {state === "sending" ? "Đang gửi..." : "Gửi góp ý ẩn danh"}
       </button>

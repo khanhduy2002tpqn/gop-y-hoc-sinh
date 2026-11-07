@@ -14,17 +14,17 @@ export default function Home() {
             Hãy chia sẻ những điều em muốn nói tại đây.
           </p>
 
-          <p className="mt-1.5 text-balance text-sm leading-relaxed text-slate-500 sm:text-[15px]">
+          <p className="mt-1.5 text-balance text-sm leading-relaxed text-slate-500 sm:text-base">
             Thông tin người góp ý hoàn toàn ẩn danh,{" "}
             <span className="sm:whitespace-nowrap">không thu thập tên, lớp hay địa chỉ IP.</span>
           </p>
 
-          <div className="mt-5 inline-block max-w-xl rounded-xl border border-rose-200/90 bg-rose-50/75 px-5 py-3 text-sm leading-relaxed text-rose-700">
+          <div className="mt-5 w-full rounded-2xl border border-rose-200 bg-rose-50/85 px-6 py-4 text-base font-medium leading-relaxed text-rose-700 sm:text-lg">
             Nếu em đang gặp nguy hiểm, hãy báo ngay với chúng tôi
             <br className="hidden sm:inline" />{" "}
             hoặc hãy gọi{" "}
             <span className="whitespace-nowrap">
-              <a href="tel:111" className="font-bold underline underline-offset-2 hover:text-rose-800">
+              <a href="tel:111" className="font-extrabold underline underline-offset-4 hover:text-rose-800">
                 111
               </a>{" "}
               - Tổng đài bảo vệ trẻ em.
@@ -32,7 +32,7 @@ export default function Home() {
           </div>
         </header>
 
-        <div className="mt-8">
+        <div className="mt-6">
           <FeedbackForm />
         </div>
 
