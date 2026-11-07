@@ -3,11 +3,22 @@
 import { useActionState } from "react";
 import { login } from "./actions";
 
-export default function LoginForm({ notConfigured }: { notConfigured: boolean }) {
+export default function LoginForm({
+  notConfigured,
+  schoolName,
+}: {
+  notConfigured: boolean;
+  schoolName?: string;
+}) {
   const [error, action, pending] = useActionState(login, null);
 
   return (
     <form action={action} className="w-full max-w-sm rounded-2xl bg-white p-8 shadow-lg ring-1 ring-slate-200">
+      {schoolName && (
+        <p className="mb-2 text-center text-xs font-semibold uppercase tracking-wider text-indigo-600">
+          {schoolName}
+        </p>
+      )}
       <h1 className="text-center text-xl font-bold text-slate-800">Đăng nhập giáo viên</h1>
       <p className="mt-1.5 text-center text-sm text-slate-500">
         Nhập tài khoản quản trị hoặc tài khoản nhóm phụ trách
@@ -15,7 +26,7 @@ export default function LoginForm({ notConfigured }: { notConfigured: boolean })
 
       {notConfigured ? (
         <p className="mt-6 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-          Chưa có tài khoản nào được cấu hình trong <code>config/teachers.json</code>.
+          Chưa có tài khoản nào được cấu hình cho trường này.
         </p>
       ) : (
         <>

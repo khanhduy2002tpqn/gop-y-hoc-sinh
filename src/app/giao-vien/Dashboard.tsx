@@ -66,9 +66,11 @@ function exportCsv(items: Feedback[], filenameSuffix: string) {
 export default function Dashboard({
   feedback,
   user,
+  schoolId,
 }: {
   feedback: Feedback[];
   user: SessionUser;
+  schoolId?: string;
 }) {
   const isAdmin = user.role === "admin";
   const visibleCategoryKeys = useMemo<Category[]>(
@@ -256,7 +258,12 @@ export default function Dashboard({
           </label>
         )}
         <button
-          onClick={() => exportCsv(filtered, user.username)}
+          onClick={() =>
+            exportCsv(
+              filtered,
+              schoolId && schoolId !== "default" ? `${schoolId}-${user.username}` : user.username,
+            )
+          }
           className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
         >
           Xuất CSV

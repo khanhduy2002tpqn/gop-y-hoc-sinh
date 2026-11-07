@@ -7,6 +7,7 @@ import { authenticateUser, createSession, destroySession, getSession, type Sessi
 import { classifyFeedback } from "@/lib/ai";
 import * as db from "@/lib/db";
 import { sendGroupNotificationEmail } from "@/lib/mail";
+import { getCurrentSchool } from "@/lib/school";
 import { STATUSES, type Status } from "@/lib/types";
 
 export async function login(_prev: string | null, formData: FormData): Promise<string | null> {
@@ -48,41 +49,44 @@ export async function setStatus(id: string, status: Status) {
   const session = await requireSession();
   if (!(status in STATUSES)) throw new Error("Trạng thái không hợp lệ.");
 
-  const item = await db.getFeedback(id);
+  const school = await getCurrentSchool();
+  const item = await db.getFeedback(id, school.id);
   if (!item) throw new Error("Không tìm thấy góp ý.");
 
   if (session.role !== "admin" && !session.categories.includes(item.category)) {
     throw new Error("Bạn không có quyền cập nhật góp ý của nhóm khác.");
   }
 
-  await db.updateStatus(id, status);
+  await db.updateStatus(id, status, school.id);
   revalidatePath("/giao-vien");
 }
 
 export async function removeFeedback(id: string) {
   await requireAdmin();
-  await db.deleteFeedback(id);
+  const school = await getCurrentSchool();
+  await db.deleteFeedback(id, school.id);
   revalidatePath("/giao-vien");
 }
 
 export async function reclassify(id: string) {
   await requireAdmin();
-  const item = await db.getFeedback(id);
+  const school = await getCurrentSchool();
+  const item = await db.getFeedback(id, school.id);
   if (!item) throw new Error("Không tìm thấy góp ý.");
 
   const c = await classifyFeedback(item.content);
-  await db.updateClassification(id, c);
+  await db.updateClassification(id, c, school.id);
 
   if (c.category !== item.category && c.category !== "spam") {
     const hdrs = await headers();
     const host = hdrs.get("x-forwarded-host") || hdrs.get("host") || "";
     const proto = hdrs.get("x-forwarded-proto") || "http";
-    const origin = host ? `${proto}://${host}` : undefined;
+    const origin = host ? `${proto}://${host.split(",")[0].trim()}` : undefined;
     const updatedItem = { ...item, ...c };
 
     after(async () => {
       try {
-        await sendGroupNotificationEmail(updatedItem, origin);
+        await sendGroupNotificationEmail(updatedItem, origin, school);
       } catch (err) {
         console.error("[reclassify] email notify failed:", err);
       }

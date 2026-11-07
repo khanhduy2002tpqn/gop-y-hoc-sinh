@@ -98,6 +98,7 @@ export interface Classification {
 
 export interface Feedback extends Classification {
   id: string;
+  schoolId?: string;
   content: string;
   status: Status;
   createdAt: string; // ISO string

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { createSession, getSession } from "@/lib/auth";
 import { sendTestEmailToGroup } from "@/lib/mail";
+import { getCurrentSchool } from "@/lib/school";
 import {
   saveSettingsFromAdmin,
   type SaveSettingsPayload,
@@ -23,13 +24,16 @@ export async function saveAdminSettingsAction(
 ): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
   try {
     await requireAdmin();
-    const updatedAdmin = await saveSettingsFromAdmin(payload);
+    const school = await getCurrentSchool();
+    const updatedAdmin = await saveSettingsFromAdmin(payload, school.id);
     await createSession(updatedAdmin);
     revalidatePath("/giao-vien");
     revalidatePath("/giao-vien/cau-hinh");
     return {
       ok: true,
-      message: "Đã lưu cấu hình email và tài khoản các nhóm thành công.",
+      message: school.name
+        ? `Đã lưu cấu hình email và tài khoản riêng cho ${school.name}.`
+        : "Đã lưu cấu hình email và tài khoản các nhóm thành công.",
     };
   } catch (err) {
     return {
@@ -49,12 +53,13 @@ export async function testGroupEmailAction(
       return { ok: false, error: "Nhóm không hợp lệ." };
     }
 
+    const school = await getCurrentSchool();
     const hdrs = await headers();
     const host = hdrs.get("x-forwarded-host") || hdrs.get("host") || "";
     const proto = hdrs.get("x-forwarded-proto") || "http";
-    const origin = host ? `${proto}://${host}` : undefined;
+    const origin = host ? `${proto}://${host.split(",")[0].trim()}` : undefined;
 
-    const { recipients } = await sendTestEmailToGroup(email, category, origin);
+    const { recipients } = await sendTestEmailToGroup(email, category, origin, school);
     return {
       ok: true,
       message: `Đã gửi email kiểm tra tới: ${recipients.join(", ")}`,

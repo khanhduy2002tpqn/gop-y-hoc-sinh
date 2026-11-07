@@ -6,6 +6,7 @@ import { getSession, hasAnyAccountConfigured } from "@/lib/auth";
 import { listFeedback, storageMode } from "@/lib/db";
 import { isAiConfigured } from "@/lib/ai";
 import { isMailConfigured } from "@/lib/mail";
+import { getCurrentSchool } from "@/lib/school";
 import { countConfiguredGroupEmails } from "@/lib/teacher-config";
 import LoginForm from "./LoginForm";
 import Dashboard from "./Dashboard";
@@ -29,12 +30,13 @@ export default function TeacherPage() {
 
 async function TeacherContent() {
   await connection();
+  const school = await getCurrentSchool();
   const session = await getSession();
   if (!session) {
     const configured = await hasAnyAccountConfigured();
     return (
       <main className="flex flex-1 items-center justify-center bg-slate-50 px-4 py-10">
-        <LoginForm notConfigured={!configured} />
+        <LoginForm notConfigured={!configured} schoolName={school.name} />
       </main>
     );
   }
@@ -42,7 +44,7 @@ async function TeacherContent() {
   let feedback: Awaited<ReturnType<typeof listFeedback>> = [];
   let loadError: string | null = null;
   try {
-    const allFeedback = await listFeedback();
+    const allFeedback = await listFeedback(school.id);
     feedback =
       session.role === "admin"
         ? allFeedback
@@ -65,7 +67,7 @@ async function TeacherContent() {
         "Chưa cấu hình SMTP_USER và SMTP_PASS trong .env.local (hoặc trên Vercel) – tính năng gửi email thông báo tự động cho từng nhóm đang tắt.",
       );
     } else {
-      const emailStats = await countConfiguredGroupEmails();
+      const emailStats = await countConfiguredGroupEmails(school.id);
       if (emailStats.configured === 0) {
         showConfigHint = true;
       }
@@ -77,7 +79,11 @@ async function TeacherContent() {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div>
-            <h1 className="text-lg font-bold text-slate-800">Hộp thư góp ý dành cho học sinh</h1>
+            <h1 className="text-lg font-bold text-slate-800">
+              {school.name
+                ? `Hộp thư góp ý – ${school.name}`
+                : "Hộp thư góp ý dành cho học sinh"}
+            </h1>
             <p className="text-xs text-slate-500">
               Tài khoản: <span className="font-semibold text-slate-700">{session.username}</span>
               {" · "}
@@ -114,7 +120,8 @@ async function TeacherContent() {
               ))}
               {showConfigHint && (
                 <li>
-                  Đã bật Gmail SMTP nhưng chưa nhập địa chỉ email nhận cho các nhóm. Hãy bấm vào{" "}
+                  Đã bật Gmail SMTP nhưng chưa nhập địa chỉ email nhận cho các nhóm
+                  {school.name ? ` của ${school.name}` : ""}. Hãy bấm vào{" "}
                   <Link href="/giao-vien/cau-hinh" className="font-semibold underline">
                     Cấu hình nhóm & Email
                   </Link>{" "}
@@ -127,7 +134,7 @@ async function TeacherContent() {
         {loadError ? (
           <div className="rounded-xl bg-red-50 p-4 text-red-700">{loadError}</div>
         ) : (
-          <Dashboard feedback={feedback} user={session} />
+          <Dashboard feedback={feedback} user={session} schoolId={school.id} />
         )}
       </div>
     </main>

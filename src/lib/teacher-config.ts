@@ -3,6 +3,7 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 import { readTeacherSettingsFromDb, writeTeacherSettingsToDb } from "./db";
+import { getCurrentSchool } from "./school";
 import { CATEGORIES, type Category } from "./types";
 
 export type UserRole = "admin" | "group";
@@ -141,15 +142,25 @@ interface EffectiveConfig {
   groups: EffectiveGroupConfig[];
 }
 
-async function loadEffectiveConfig(): Promise<EffectiveConfig> {
+async function resolveSchoolId(explicitSchoolId?: string): Promise<string> {
+  if (explicitSchoolId && explicitSchoolId.trim()) {
+    return explicitSchoolId.trim();
+  }
+  return (await getCurrentSchool()).id;
+}
+
+async function loadEffectiveConfig(explicitSchoolId?: string): Promise<EffectiveConfig> {
+  const schoolId = await resolveSchoolId(explicitSchoolId);
+  const isDefaultSchool = schoolId === "default";
+
   let dbData: StoredTeacherSettings | null = null;
   try {
-    dbData = await readTeacherSettingsFromDb<StoredTeacherSettings>();
+    dbData = await readTeacherSettingsFromDb<StoredTeacherSettings>(schoolId);
   } catch (err) {
-    console.error("[teacher-config] Không đọc được teacher_settings từ DB:", err);
+    console.error(`[teacher-config] Không đọc được teacher_settings (${schoolId}) từ DB:`, err);
   }
 
-  const seed = await readLocalSeedFile();
+  const seed = isDefaultSchool ? await readLocalSeedFile() : {};
 
   const adminUsername = (
     dbData?.admin?.username ||
@@ -175,7 +186,9 @@ async function loadEffectiveConfig(): Promise<EffectiveConfig> {
     const defaultUsername = `nhom${idx + 1}`;
     const fromDb = dbData?.groups?.[category];
     const fromSeed = seed.groups?.[category];
-    const envEmail = process.env[`GROUP_EMAIL_${category.toUpperCase()}`]?.trim();
+    const envEmail = isDefaultSchool
+      ? process.env[`GROUP_EMAIL_${category.toUpperCase()}`]?.trim()
+      : undefined;
 
     const email = (fromDb ? fromDb.email : envEmail || fromSeed?.email || "").trim();
     const username = (fromDb?.username || fromSeed?.username || defaultUsername).trim();
@@ -202,8 +215,8 @@ async function loadEffectiveConfig(): Promise<EffectiveConfig> {
   };
 }
 
-export async function getAllAccounts(): Promise<TeacherAccount[]> {
-  const effective = await loadEffectiveConfig();
+export async function getAllAccounts(explicitSchoolId?: string): Promise<TeacherAccount[]> {
+  const effective = await loadEffectiveConfig(explicitSchoolId);
   const accountsByUsername = new Map<string, TeacherAccount>();
 
   if (effective.admin.username && effective.admin.secretValue) {
@@ -245,10 +258,13 @@ export async function getAllAccounts(): Promise<TeacherAccount[]> {
   return Array.from(accountsByUsername.values()).filter((a) => Boolean(a.secretValue));
 }
 
-export async function getAccountByUsername(username: string): Promise<TeacherAccount | null> {
+export async function getAccountByUsername(
+  username: string,
+  explicitSchoolId?: string,
+): Promise<TeacherAccount | null> {
   const norm = username.trim().toLowerCase();
   if (!norm) return null;
-  const all = await getAllAccounts();
+  const all = await getAllAccounts(explicitSchoolId);
   return all.find((a) => a.username.toLowerCase() === norm) ?? null;
 }
 
@@ -259,21 +275,26 @@ export function parseEmailList(rawEmail: string): string[] {
     .filter((e) => e.includes("@") && !e.toLowerCase().endsWith("@example.com"));
 }
 
-export async function getGroupRecipients(category: Category): Promise<string[]> {
+export async function getGroupRecipients(
+  category: Category,
+  explicitSchoolId?: string,
+): Promise<string[]> {
   if (category === "spam") return [];
-  const effective = await loadEffectiveConfig();
+  const effective = await loadEffectiveConfig(explicitSchoolId);
   const group = effective.groups.find((g) => g.category === category);
   return parseEmailList(group?.email || "");
 }
 
-export async function countConfiguredGroupEmails(): Promise<{ configured: number; total: number }> {
-  const effective = await loadEffectiveConfig();
+export async function countConfiguredGroupEmails(
+  explicitSchoolId?: string,
+): Promise<{ configured: number; total: number }> {
+  const effective = await loadEffectiveConfig(explicitSchoolId);
   const configured = effective.groups.filter((g) => parseEmailList(g.email).length > 0).length;
   return { configured, total: effective.groups.length };
 }
 
-export async function getAdminUiSettings(): Promise<AdminUiSettings> {
-  const effective = await loadEffectiveConfig();
+export async function getAdminUiSettings(explicitSchoolId?: string): Promise<AdminUiSettings> {
+  const effective = await loadEffectiveConfig(explicitSchoolId);
   return {
     adminUsername: effective.admin.username,
     adminDisplayName: effective.admin.displayName,
@@ -302,9 +323,13 @@ export interface SaveSettingsPayload {
   >;
 }
 
-export async function saveSettingsFromAdmin(payload: SaveSettingsPayload): Promise<SessionUser> {
-  const existingDb = await readTeacherSettingsFromDb<StoredTeacherSettings>();
-  const currentEffective = await loadEffectiveConfig();
+export async function saveSettingsFromAdmin(
+  payload: SaveSettingsPayload,
+  explicitSchoolId?: string,
+): Promise<SessionUser> {
+  const schoolId = await resolveSchoolId(explicitSchoolId);
+  const existingDb = await readTeacherSettingsFromDb<StoredTeacherSettings>(schoolId);
+  const currentEffective = await loadEffectiveConfig(schoolId);
 
   const adminUsername = payload.adminUsername.trim() || "admin";
   const adminNorm = adminUsername.toLowerCase();
@@ -373,7 +398,7 @@ export async function saveSettingsFromAdmin(payload: SaveSettingsPayload): Promi
     groups: nextGroups,
   };
 
-  await writeTeacherSettingsToDb(toStore);
+  await writeTeacherSettingsToDb(toStore, schoolId);
 
   return {
     username: adminUsername,

@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { getSession } from "@/lib/auth";
 import { getConfiguredSmtpSender } from "@/lib/mail";
+import { getCurrentSchool } from "@/lib/school";
 import { getAdminUiSettings } from "@/lib/teacher-config";
 import { logout } from "../actions";
 import ConfigForm from "./ConfigForm";
@@ -26,12 +27,13 @@ export default function TeacherConfigPage() {
 
 async function TeacherConfigContent() {
   await connection();
+  const school = await getCurrentSchool();
   const session = await getSession();
   if (!session || session.role !== "admin") {
     redirect("/giao-vien");
   }
 
-  const settings = await getAdminUiSettings();
+  const settings = await getAdminUiSettings(school.id);
   const smtpSender = getConfiguredSmtpSender();
 
   return (
@@ -39,9 +41,14 @@ async function TeacherConfigContent() {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div>
-            <h1 className="text-lg font-bold text-slate-800">Cấu hình Email & Tài khoản các nhóm</h1>
+            <h1 className="text-lg font-bold text-slate-800">
+              {school.name
+                ? `Cấu hình Email & Tài khoản – ${school.name}`
+                : "Cấu hình Email & Tài khoản các nhóm"}
+            </h1>
             <p className="text-xs text-slate-500">
               Tài khoản: <span className="font-semibold text-slate-700">{session.username}</span> · Quản trị viên
+              {school.name ? ` · Phạm vi áp dụng riêng cho ${school.name}` : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-sm">

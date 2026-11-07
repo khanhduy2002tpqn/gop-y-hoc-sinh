@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { classifyFeedback } from "@/lib/ai";
 import { createFeedback } from "@/lib/db";
 import { sendGroupNotificationEmail } from "@/lib/mail";
+import { getSchoolFromRequest } from "@/lib/school";
 import { MAX_CONTENT_LENGTH, MIN_CONTENT_LENGTH } from "@/lib/types";
 
 // Giới hạn gửi đơn giản trong bộ nhớ (không lưu IP vào database để giữ ẩn danh).
@@ -16,6 +17,15 @@ function rateLimited(key: string) {
   hits.set(key, recent);
   if (hits.size > 5000) hits.clear();
   return recent.length > MAX_PER_WINDOW;
+}
+
+function resolvePublicOrigin(request: Request): string {
+  const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  const proto = request.headers.get("x-forwarded-proto") || new URL(request.url).protocol.replace(":", "");
+  if (host) {
+    return `${proto}://${host.split(",")[0].trim()}`;
+  }
+  return new URL(request.url).origin;
 }
 
 export async function POST(request: Request) {
@@ -42,8 +52,9 @@ export async function POST(request: Request) {
     );
   }
 
+  const school = getSchoolFromRequest(request);
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  if (rateLimited(ip)) {
+  if (rateLimited(`${school.id}:${ip}`)) {
     return NextResponse.json(
       { error: "Em gửi hơi nhanh, vui lòng đợi một phút rồi thử lại nhé." },
       { status: 429 },
@@ -52,12 +63,12 @@ export async function POST(request: Request) {
 
   try {
     const classification = await classifyFeedback(content);
-    const saved = await createFeedback(content, classification);
-    const origin = new URL(request.url).origin;
+    const saved = await createFeedback(content, classification, school.id);
+    const origin = resolvePublicOrigin(request);
 
     after(async () => {
       try {
-        await sendGroupNotificationEmail(saved, origin);
+        await sendGroupNotificationEmail(saved, origin, school);
       } catch (mailErr) {
         console.error("[feedback] email notify failed:", mailErr);
       }
