@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { isTeacher, getTeacherPassword } from "@/lib/auth";
+import { getSession, hasAnyAccountConfigured } from "@/lib/auth";
 import { listFeedback, storageMode } from "@/lib/db";
 import { isAiConfigured } from "@/lib/ai";
+import { isMailConfigured } from "@/lib/mail";
+import { countConfiguredGroupEmails } from "@/lib/teacher-config";
 import LoginForm from "./LoginForm";
 import Dashboard from "./Dashboard";
 import { logout } from "./actions";
@@ -27,10 +29,12 @@ export default function TeacherPage() {
 
 async function TeacherContent() {
   await connection();
-  if (!(await isTeacher())) {
+  const session = await getSession();
+  if (!session) {
+    const configured = await hasAnyAccountConfigured();
     return (
-      <main className="flex flex-1 items-center justify-center bg-slate-50 px-4">
-        <LoginForm notConfigured={!getTeacherPassword()} />
+      <main className="flex flex-1 items-center justify-center bg-slate-50 px-4 py-10">
+        <LoginForm notConfigured={!configured} />
       </main>
     );
   }
@@ -38,24 +42,49 @@ async function TeacherContent() {
   let feedback: Awaited<ReturnType<typeof listFeedback>> = [];
   let loadError: string | null = null;
   try {
-    feedback = await listFeedback();
+    const allFeedback = await listFeedback();
+    feedback =
+      session.role === "admin"
+        ? allFeedback
+        : allFeedback.filter((f) => session.categories.includes(f.category));
   } catch (e) {
     loadError = e instanceof Error ? e.message : "Không tải được dữ liệu.";
   }
 
   const warnings: string[] = [];
-  if (!isAiConfigured())
-    warnings.push("Chưa cấu hình GEMINI_API_KEY – đang dùng phân loại theo từ khóa (kém chính xác hơn).");
-  if (storageMode() === "file")
-    warnings.push("Đang lưu dữ liệu vào file cục bộ (.data/). Khi deploy cần cấu hình DATABASE_URL (Neon Postgres).");
-  if (!process.env.TEACHER_PASSWORD)
-    warnings.push('Đang dùng mật khẩu mặc định "giaovien123". Hãy đặt TEACHER_PASSWORD.');
+  if (session.role === "admin") {
+    if (!isAiConfigured()) {
+      warnings.push("Chưa cấu hình GEMINI_API_KEY – đang dùng phân loại theo từ khóa (kém chính xác hơn).");
+    }
+    if (storageMode() === "file") {
+      warnings.push("Đang lưu dữ liệu vào file cục bộ (.data/). Khi deploy cần cấu hình DATABASE_URL (Neon Postgres).");
+    }
+    if (!isMailConfigured()) {
+      warnings.push(
+        "Chưa cấu hình SMTP_USER và SMTP_PASS trong .env.local – tính năng gửi email thông báo tự động cho từng nhóm đang tắt.",
+      );
+    } else {
+      const emailStats = await countConfiguredGroupEmails();
+      if (emailStats.configured === 0) {
+        warnings.push(
+          "Đã bật Gmail SMTP nhưng chưa điền địa chỉ email nhận cho các nhóm trong file config/teachers.json.",
+        );
+      }
+    }
+  }
 
   return (
     <main className="flex-1 bg-slate-50">
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-          <h1 className="text-lg font-bold text-slate-800">Hộp thư góp ý dành cho học sinh</h1>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div>
+            <h1 className="text-lg font-bold text-slate-800">Hộp thư góp ý dành cho học sinh</h1>
+            <p className="text-xs text-slate-500">
+              Tài khoản: <span className="font-semibold text-slate-700">{session.username}</span>
+              {" · "}
+              {session.role === "admin" ? "Quản trị viên (Xem tất cả nhóm)" : session.displayName}
+            </p>
+          </div>
           <div className="flex items-center gap-4 text-sm">
             <Link href="/" className="text-slate-500 hover:text-indigo-600">
               Trang học sinh
@@ -82,7 +111,7 @@ async function TeacherContent() {
         {loadError ? (
           <div className="rounded-xl bg-red-50 p-4 text-red-700">{loadError}</div>
         ) : (
-          <Dashboard feedback={feedback} />
+          <Dashboard feedback={feedback} user={session} />
         )}
       </div>
     </main>

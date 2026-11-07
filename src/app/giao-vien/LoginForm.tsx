@@ -9,25 +9,54 @@ export default function LoginForm({ notConfigured }: { notConfigured: boolean })
   return (
     <form action={action} className="w-full max-w-sm rounded-2xl bg-white p-8 shadow-lg ring-1 ring-slate-200">
       <h1 className="text-center text-xl font-bold text-slate-800">Đăng nhập giáo viên</h1>
+      <p className="mt-1.5 text-center text-sm text-slate-500">
+        Nhập tài khoản quản trị hoặc tài khoản nhóm phụ trách
+      </p>
 
       {notConfigured ? (
         <p className="mt-6 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-          Quản trị viên chưa đặt biến môi trường <code>TEACHER_PASSWORD</code>.
+          Chưa có tài khoản nào được cấu hình trong <code>config/teachers.json</code>.
         </p>
       ) : (
         <>
-          <input
-            name="password"
-            type="password"
-            required
-            autoFocus
-            placeholder="Mật khẩu"
-            className="mt-6 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
-          />
+          <div className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="username" className="mb-1.5 block text-sm font-medium text-slate-700">
+                Tên đăng nhập
+              </label>
+              <input
+                id="username"
+                name="username"
+                type="text"
+                required
+                autoFocus
+                autoComplete="username"
+                placeholder="Ví dụ: admin hoặc nhom1"
+                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-slate-700">
+                Mật khẩu
+              </label>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                required
+                autoComplete="current-password"
+                placeholder="Nhập mật khẩu"
+                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+              />
+            </div>
+          </div>
+
           {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+
           <button
             disabled={pending}
-            className="mt-4 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+            className="mt-5 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
           >
             {pending ? "Đang kiểm tra..." : "Đăng nhập"}
           </button>

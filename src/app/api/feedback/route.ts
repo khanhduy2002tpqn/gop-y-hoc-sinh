@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { classifyFeedback } from "@/lib/ai";
 import { createFeedback } from "@/lib/db";
+import { sendGroupNotificationEmail } from "@/lib/mail";
 import { MAX_CONTENT_LENGTH, MIN_CONTENT_LENGTH } from "@/lib/types";
 
 // Giới hạn gửi đơn giản trong bộ nhớ (không lưu IP vào database để giữ ẩn danh).
@@ -51,7 +52,17 @@ export async function POST(request: Request) {
 
   try {
     const classification = await classifyFeedback(content);
-    await createFeedback(content, classification);
+    const saved = await createFeedback(content, classification);
+    const origin = new URL(request.url).origin;
+
+    after(async () => {
+      try {
+        await sendGroupNotificationEmail(saved, origin);
+      } catch (mailErr) {
+        console.error("[feedback] email notify failed:", mailErr);
+      }
+    });
+
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[feedback] save failed:", err);

@@ -12,6 +12,7 @@ import {
   type Sentiment,
   type Status,
 } from "@/lib/types";
+import type { SessionUser } from "@/lib/teacher-config";
 import { reclassify, removeFeedback, setStatus } from "./actions";
 
 type SortKey = "newest" | "oldest" | "priority";
@@ -34,7 +35,7 @@ function formatDate(iso: string) {
   });
 }
 
-function exportCsv(items: Feedback[]) {
+function exportCsv(items: Feedback[], filenameSuffix: string) {
   const header = ["Thời gian", "Nội dung", "Tóm tắt", "Danh mục", "Cảm xúc", "Ưu tiên", "Trạng thái", "Từ khóa"];
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
   const rows = items.map((f) =>
@@ -57,12 +58,25 @@ function exportCsv(items: Feedback[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `gop-y-hoc-sinh-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `gop-y-${filenameSuffix}-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
-export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
+export default function Dashboard({
+  feedback,
+  user,
+}: {
+  feedback: Feedback[];
+  user: SessionUser;
+}) {
+  const isAdmin = user.role === "admin";
+  const visibleCategoryKeys = useMemo<Category[]>(
+    () => (isAdmin ? (Object.keys(CATEGORIES) as Category[]) : user.categories),
+    [isAdmin, user.categories],
+  );
+  const showCategoryControls = isAdmin || visibleCategoryKeys.length > 1;
+
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category | "">("");
   const [sentiment, setSentiment] = useState<Sentiment | "">("");
@@ -73,25 +87,27 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
 
   const stats = useMemo(() => {
     const real = feedback.filter((f) => f.category !== "spam");
-    const byCategory = Object.keys(CATEGORIES).map((k) => ({
-      key: k as Category,
+    const byCategory = visibleCategoryKeys.map((k) => ({
+      key: k,
       count: feedback.filter((f) => f.category === k).length,
     }));
     return {
       total: real.length,
       unread: real.filter((f) => f.status === "moi").length,
       urgent: real.filter((f) => (f.priority === "khan_cap" || f.priority === "cao") && f.status !== "da_xu_ly").length,
-      negativePct: real.length ? Math.round((real.filter((f) => f.sentiment === "tieu_cuc").length / real.length) * 100) : 0,
+      negativePct: real.length
+        ? Math.round((real.filter((f) => f.sentiment === "tieu_cuc").length / real.length) * 100)
+        : 0,
       byCategory,
       max: Math.max(1, ...byCategory.map((c) => c.count)),
     };
-  }, [feedback]);
+  }, [feedback, visibleCategoryKeys]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = feedback.filter(
       (f) =>
-        (!hideSpam || category === "spam" || f.category !== "spam") &&
+        (!isAdmin || !hideSpam || category === "spam" || f.category !== "spam") &&
         (!category || f.category === category) &&
         (!sentiment || f.sentiment === sentiment) &&
         (!priority || f.priority === priority) &&
@@ -109,16 +125,37 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
       const t = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       return sort === "oldest" ? -t : t;
     });
-  }, [feedback, query, category, sentiment, priority, status, hideSpam, sort]);
+  }, [feedback, isAdmin, query, category, sentiment, priority, status, hideSpam, sort]);
 
   const selectCls =
     "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500";
 
   return (
     <div className="space-y-6">
+      {/* Khung thông tin nhóm dành cho tài khoản phụ trách nhóm */}
+      {!isAdmin && (
+        <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+            Phạm vi quyền xem của tài khoản {user.username}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {user.categories.map((catKey) => (
+              <span
+                key={catKey}
+                className={`inline-flex items-center rounded-xl px-3 py-1.5 text-sm font-semibold ${
+                  CATEGORIES[catKey]?.color ?? "bg-slate-100 text-slate-800"
+                }`}
+              >
+                {CATEGORIES[catKey]?.label ?? catKey}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Thống kê */}
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Tổng góp ý" value={stats.total} />
+        <StatCard label={isAdmin ? "Tổng góp ý" : "Tổng góp ý của nhóm"} value={stats.total} />
         <StatCard label="Chưa đọc" value={stats.unread} onClick={() => setStatusFilter("moi")} />
         <StatCard
           label="Ưu tiên cao / khẩn cấp chưa xử lý"
@@ -132,32 +169,34 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
         <StatCard label="Tỉ lệ tiêu cực" value={`${stats.negativePct}%`} />
       </section>
 
-      {/* Biểu đồ danh mục */}
-      <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-        <h2 className="font-semibold text-slate-800">Phân loại theo nhóm nội dung (AI)</h2>
-        <div className="mt-4 space-y-1.5">
-          {stats.byCategory.map(({ key, count }) => (
-            <button
-              key={key}
-              onClick={() => setCategory(category === key ? "" : key)}
-              className={`block w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-slate-50 ${
-                category === key ? "bg-indigo-50 ring-1 ring-indigo-200" : ""
-              }`}
-            >
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-700">{CATEGORIES[key].label}</span>
-                <span className="shrink-0 font-semibold text-slate-800">{count}</span>
-              </div>
-              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                <span
-                  className={`block h-full rounded-full transition-all ${CATEGORIES[key].bar}`}
-                  style={{ width: `${(count / stats.max) * 100}%` }}
-                />
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
+      {/* Biểu đồ danh mục (chỉ hiện cho admin hoặc tài khoản phụ trách nhiều nhóm) */}
+      {showCategoryControls && (
+        <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+          <h2 className="font-semibold text-slate-800">Phân loại theo nhóm nội dung (AI)</h2>
+          <div className="mt-4 space-y-1.5">
+            {stats.byCategory.map(({ key, count }) => (
+              <button
+                key={key}
+                onClick={() => setCategory(category === key ? "" : key)}
+                className={`block w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-slate-50 ${
+                  category === key ? "bg-indigo-50 ring-1 ring-indigo-200" : ""
+                }`}
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-slate-700">{CATEGORIES[key].label}</span>
+                  <span className="shrink-0 font-semibold text-slate-800">{count}</span>
+                </div>
+                <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <span
+                    className={`block h-full rounded-full transition-all ${CATEGORIES[key].bar}`}
+                    style={{ width: `${(count / stats.max) * 100}%` }}
+                  />
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Bộ lọc */}
       <section className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
@@ -167,18 +206,20 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
           placeholder="Tìm kiếm nội dung..."
           className={`${selectCls} min-w-52 flex-1`}
         />
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value as Category | "")}
-          className={`${selectCls} max-w-full sm:max-w-xs`}
-        >
-          <option value="">Tất cả nhóm nội dung</option>
-          {Object.entries(CATEGORIES).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v.label}
-            </option>
-          ))}
-        </select>
+        {showCategoryControls && (
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value as Category | "")}
+            className={`${selectCls} max-w-full sm:max-w-xs`}
+          >
+            <option value="">Tất cả nhóm nội dung</option>
+            {visibleCategoryKeys.map((k) => (
+              <option key={k} value={k}>
+                {CATEGORIES[k].label}
+              </option>
+            ))}
+          </select>
+        )}
         <select value={sentiment} onChange={(e) => setSentiment(e.target.value as Sentiment | "")} className={selectCls}>
           <option value="">Mọi cảm xúc</option>
           {Object.entries(SENTIMENTS).map(([k, v]) => (
@@ -208,12 +249,14 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
           <option value="oldest">Cũ nhất</option>
           <option value="priority">Ưu tiên cao trước</option>
         </select>
-        <label className="flex items-center gap-2 text-sm text-slate-600">
-          <input type="checkbox" checked={hideSpam} onChange={(e) => setHideSpam(e.target.checked)} />
-          Ẩn spam
-        </label>
+        {isAdmin && (
+          <label className="flex items-center gap-2 text-sm text-slate-600">
+            <input type="checkbox" checked={hideSpam} onChange={(e) => setHideSpam(e.target.checked)} />
+            Ẩn spam
+          </label>
+        )}
         <button
-          onClick={() => exportCsv(filtered)}
+          onClick={() => exportCsv(filtered, user.username)}
           className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
         >
           Xuất CSV
@@ -225,11 +268,11 @@ export default function Dashboard({ feedback }: { feedback: Feedback[] }) {
         <p className="text-sm text-slate-500">Hiển thị {filtered.length} góp ý</p>
         {filtered.length === 0 && (
           <div className="rounded-2xl bg-white p-10 text-center text-slate-500 ring-1 ring-slate-200">
-            Không có góp ý nào phù hợp.
+            Chưa có góp ý nào phù hợp.
           </div>
         )}
         {filtered.map((f) => (
-          <FeedbackCard key={f.id} item={f} />
+          <FeedbackCard key={f.id} item={f} isAdmin={isAdmin} />
         ))}
       </section>
     </div>
@@ -261,7 +304,7 @@ function StatCard({
   );
 }
 
-function FeedbackCard({ item }: { item: Feedback }) {
+function FeedbackCard({ item, isAdmin }: { item: Feedback; isAdmin: boolean }) {
   const [pending, startTransition] = useTransition();
   const [expanded, setExpanded] = useState(false);
   const cat = CATEGORIES[item.category] ?? CATEGORIES.khac;
@@ -326,23 +369,27 @@ function FeedbackCard({ item }: { item: Feedback }) {
               </option>
             ))}
           </select>
-          <button
-            disabled={pending}
-            onClick={() => run(() => reclassify(item.id))}
-            className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
-            title="Cho AI phân loại lại"
-          >
-            Phân loại lại
-          </button>
-          <button
-            disabled={pending}
-            onClick={() => {
-              if (confirm("Xóa góp ý này?")) run(() => removeFeedback(item.id));
-            }}
-            className="rounded-lg bg-red-50 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
-          >
-            Xóa
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                disabled={pending}
+                onClick={() => run(() => reclassify(item.id))}
+                className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                title="Cho AI phân loại lại"
+              >
+                Phân loại lại
+              </button>
+              <button
+                disabled={pending}
+                onClick={() => {
+                  if (confirm("Xóa góp ý này?")) run(() => removeFeedback(item.id));
+                }}
+                className="rounded-lg bg-red-50 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+              >
+                Xóa
+              </button>
+            </>
+          )}
         </div>
       </div>
     </article>
