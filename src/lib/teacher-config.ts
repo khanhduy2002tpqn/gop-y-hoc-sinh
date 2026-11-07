@@ -166,8 +166,8 @@ async function loadEffectiveConfig(): Promise<EffectiveConfig> {
 
   const adminSecret =
     dbData?.admin?.passwordHash ||
-    process.env.ADMIN_PASSWORD ||
-    process.env.TEACHER_PASSWORD ||
+    process.env.ADMIN_PASSWORD?.trim() ||
+    process.env.TEACHER_PASSWORD?.trim() ||
     sanitizeSeedPassword(seed.admin?.password) ||
     (process.env.NODE_ENV === "production" ? "" : "giaovien123");
 
