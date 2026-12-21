@@ -67,10 +67,12 @@ export default function Dashboard({
   feedback,
   user,
   schoolId,
+  initialCategory = "",
 }: {
   feedback: Feedback[];
   user: SessionUser;
   schoolId?: string;
+  initialCategory?: Category | "";
 }) {
   const isAdmin = user.role === "admin";
   const visibleCategoryKeys = useMemo<Category[]>(
@@ -80,7 +82,7 @@ export default function Dashboard({
   const showCategoryControls = isAdmin || visibleCategoryKeys.length > 1;
 
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<Category | "">("");
+  const [category, setCategory] = useState<Category | "">(initialCategory);
   const [sentiment, setSentiment] = useState<Sentiment | "">("");
   const [priority, setPriority] = useState<Priority | "">("");
   const [status, setStatusFilter] = useState<Status | "">("");

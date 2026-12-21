@@ -6,9 +6,11 @@ import { isAiConfigured } from "@/lib/ai";
 import { isMailConfigured } from "@/lib/mail";
 import { getCurrentSchool } from "@/lib/school";
 import { countConfiguredGroupEmails } from "@/lib/teacher-config";
+import { getToiletDashboardData } from "@/lib/toilet-db";
+import type { ToiletDashboardData } from "@/lib/toilet";
 import LoginForm from "./LoginForm";
-import Dashboard from "./Dashboard";
-import { logout } from "./actions";
+import TeacherNavbar from "./TeacherNavbar";
+import UnifiedDashboard from "./UnifiedDashboard";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +18,8 @@ export async function generateMetadata(): Promise<Metadata> {
   const school = await getCurrentSchool();
   return {
     title: school.name
-      ? `Trang giáo viên – ${school.name}`
-      : "Trang giáo viên – Hộp thư góp ý dành cho học sinh",
+      ? `Dashboard tổng hợp – ${school.name}`
+      : "Dashboard tổng hợp – Smart Toilet AIoT & Hộp thư góp ý",
     robots: { index: false },
   };
 }
@@ -35,13 +37,18 @@ export default async function TeacherPage() {
   }
 
   let feedback: Awaited<ReturnType<typeof listFeedback>> = [];
+  let toiletData: ToiletDashboardData | null = null;
   let loadError: string | null = null;
   try {
-    const allFeedback = await listFeedback(school.id);
+    const [allFeedback, toilet] = await Promise.all([
+      listFeedback(school.id),
+      getToiletDashboardData(school.id),
+    ]);
     feedback =
       session.role === "admin"
         ? allFeedback
         : allFeedback.filter((f) => session.categories.includes(f.category));
+    toiletData = toilet;
   } catch (e) {
     loadError = e instanceof Error ? e.message : "Không tải được dữ liệu.";
   }
@@ -57,11 +64,11 @@ export default async function TeacherPage() {
     }
     if (!isMailConfigured()) {
       warnings.push(
-        "Chưa cấu hình SMTP_USER và SMTP_PASS trong .env.local (hoặc trên Vercel) – tính năng gửi email thông báo tự động cho từng nhóm đang tắt.",
+        "Chưa cấu hình SMTP_USER và SMTP_PASS trong .env.local (hoặc trên Vercel) – tính năng gửi email cảnh báo cảm biến và góp ý đang tắt.",
       );
     } else {
       const emailStats = await countConfiguredGroupEmails(school.id);
-      if (emailStats.configured === 0) {
+      if (emailStats.configured === 0 || (toiletData && !toiletData.alertRecipientsConfigured)) {
         showConfigHint = true;
       }
     }
@@ -69,40 +76,7 @@ export default async function TeacherPage() {
 
   return (
     <main className="flex-1 bg-slate-50">
-      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <h1 className="text-lg font-bold text-slate-800">
-              {school.name
-                ? `Hộp thư góp ý – ${school.name}`
-                : "Hộp thư góp ý dành cho học sinh"}
-            </h1>
-            <p className="text-xs text-slate-500">
-              Tài khoản: <span className="font-semibold text-slate-700">{session.username}</span>
-              {" · "}
-              {session.role === "admin" ? "Quản trị viên (Xem tất cả nhóm)" : session.displayName}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            {session.role === "admin" && (
-              <Link
-                href="/giao-vien/cau-hinh"
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700"
-              >
-                Cấu hình nhóm & Email
-              </Link>
-            )}
-            <Link href="/" className="text-slate-500 hover:text-indigo-600">
-              Trang học sinh
-            </Link>
-            <form action={logout}>
-              <button className="rounded-lg bg-slate-100 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-200">
-                Đăng xuất
-              </button>
-            </form>
-          </div>
-        </div>
-      </header>
+      <TeacherNavbar active="overview" session={session} schoolName={school.name} />
 
       <div className="mx-auto max-w-6xl px-4 py-6">
         {(warnings.length > 0 || showConfigHint) && (
@@ -113,10 +87,9 @@ export default async function TeacherPage() {
               ))}
               {showConfigHint && (
                 <li>
-                  Đã bật Gmail SMTP nhưng chưa nhập địa chỉ email nhận cho các nhóm
-                  {school.name ? ` của ${school.name}` : ""}. Hãy bấm vào{" "}
+                  Đã bật Gmail SMTP nhưng chưa nhập đủ email nhận cho các nhóm góp ý hoặc email GV phụ trách Smart Toilet. Hãy vào{" "}
                   <Link href="/giao-vien/cau-hinh" className="font-semibold underline">
-                    Cấu hình nhóm & Email
+                    Cấu hình &amp; Email
                   </Link>{" "}
                   để điền.
                 </li>
@@ -124,10 +97,12 @@ export default async function TeacherPage() {
             </ul>
           </div>
         )}
-        {loadError ? (
-          <div className="rounded-xl bg-red-50 p-4 text-red-700">{loadError}</div>
+        {loadError || !toiletData ? (
+          <div className="rounded-xl bg-red-50 p-4 text-red-700">
+            {loadError || "Không tải được dữ liệu hệ thống."}
+          </div>
         ) : (
-          <Dashboard feedback={feedback} user={session} schoolId={school.id} />
+          <UnifiedDashboard initialToilet={toiletData} feedback={feedback} user={session} />
         )}
       </div>
     </main>

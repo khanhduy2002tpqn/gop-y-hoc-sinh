@@ -16,3 +16,21 @@ body {
   color: var(--foreground);
   font-family: var(--font-be-vietnam), Arial, Helvetica, sans-serif;
 }
+
+@layer base {
+  a[href],
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+}

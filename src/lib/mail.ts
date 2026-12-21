@@ -2,6 +2,7 @@ import "server-only";
 import nodemailer from "nodemailer";
 import type { SchoolInfo } from "./school";
 import { CATEGORIES, PRIORITIES, SENTIMENTS, type Category, type Feedback } from "./types";
+import { TOILET_METRICS, type ToiletEvent } from "./toilet";
 import { getGroupRecipients, parseEmailList } from "./teacher-config";
 
 export function isMailConfigured(): boolean {
@@ -249,6 +250,162 @@ export async function sendTestEmailToGroup(
           ${
             dashboardUrl
               ? `<a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600;">Mở trang giáo viên</a>`
+              : ""
+          }
+        </div>
+      </div>
+    `,
+  });
+
+  return { recipients };
+}
+
+export async function sendToiletAlertEmail(
+  events: ToiletEvent[],
+  rawRecipients: string,
+  originUrl?: string,
+  school?: SchoolInfo,
+): Promise<{ sent: boolean; recipients: string[]; subject?: string; reason?: string }> {
+  const recipients = parseEmailList(rawRecipients);
+  if (recipients.length === 0) {
+    return { sent: false, recipients: [], reason: "no_recipient" };
+  }
+  if (!isMailConfigured()) {
+    return { sent: false, recipients, reason: "smtp_not_configured" };
+  }
+  if (events.length === 0) {
+    return { sent: false, recipients, reason: "no_events" };
+  }
+
+  const schoolName = school?.name?.trim() || "";
+  const { transporter, from } = createSmtpTransporter(schoolName);
+
+  const primary = events[0];
+  const labels = events.map((e) => TOILET_METRICS[e.metric].label);
+  const hasCritical = events.some((e) => TOILET_METRICS[e.metric].severity === "critical");
+  const severityTag = hasCritical ? "[KHẨN CẤP]" : "[Cảnh báo]";
+  const schoolTag = schoolName ? `[${schoolName}] ` : "";
+  const subject = `${severityTag} ${schoolTag}Smart Toilet (${primary.deviceId}): ${labels.join(" + ")}`;
+
+  const nowStr = formatVietnamTime(primary.createdAt);
+  const baseUrl = (originUrl || process.env.APP_URL || "").replace(/\/+$/, "");
+  const dashboardUrl = baseUrl ? `${baseUrl}/giao-vien` : "";
+  const headerBg = hasCritical ? "#dc2626" : "#d97706";
+
+  const rowsHtml = events
+    .map((ev) => {
+      const meta = TOILET_METRICS[ev.metric];
+      return `
+        <tr>
+          <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-weight:600;color:#0f172a;">${escapeHtml(meta.label)}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#dc2626;font-weight:700;">+${ev.delta} (Tổng: ${ev.value} ${escapeHtml(meta.unit)})</td>
+          <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#475569;">${escapeHtml(ev.detail || meta.description)}</td>
+        </tr>`;
+    })
+    .join("");
+
+  const textLines = [
+    `SMART TOILET AIoT${schoolName ? ` – ${schoolName}` : ""}`,
+    "----------------------------------------",
+    `Thiết bị: ${primary.deviceId}`,
+    `Thời gian ghi nhận: ${nowStr}`,
+    "Chi tiết cảnh báo:",
+    ...events.map((ev) => {
+      const meta = TOILET_METRICS[ev.metric];
+      return `- ${meta.label}: +${ev.delta} (Tổng ${ev.value} ${meta.unit})${ev.detail ? ` | ${ev.detail}` : ""}`;
+    }),
+    ...(dashboardUrl ? ["", `Mở Dashboard giám sát: ${dashboardUrl}`] : []),
+  ];
+
+  await transporter.sendMail({
+    from,
+    to: recipients.join(", "),
+    subject,
+    text: textLines.join("\n"),
+    html: `
+      <div style="font-family:Arial,Helvetica,sans-serif;background:#f8fafc;padding:20px;margin:0;color:#1e293b;">
+        <div style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;">
+          <div style="background:${headerBg};color:#ffffff;padding:16px 22px;">
+            <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;opacity:0.9;">
+              HAPPY SCHOOL 4.0 · SMART TOILET AIoT${schoolName ? ` · ${escapeHtml(schoolName)}` : ""}
+            </div>
+            <h2 style="margin:6px 0 0 0;font-size:19px;">${escapeHtml(severityTag)} ${escapeHtml(labels.join(" + "))}</h2>
+          </div>
+          <div style="padding:20px 22px;">
+            <p style="margin:0 0 14px 0;font-size:14px;color:#334155;">
+              Trạm cảm biến <strong>${escapeHtml(primary.deviceId)}</strong> ghi nhận tín hiệu bất thường lúc <strong>${escapeHtml(nowStr)}</strong>. Vui lòng kiểm tra kịp thời.
+            </p>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">
+              <thead>
+                <tr style="background:#f1f5f9;text-align:left;">
+                  <th style="padding:8px 12px;color:#475569;">Cảm biến</th>
+                  <th style="padding:8px 12px;color:#475569;">Ghi nhận</th>
+                  <th style="padding:8px 12px;color:#475569;">Mô tả</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rowsHtml}
+              </tbody>
+            </table>
+            ${
+              dashboardUrl
+                ? `<div style="text-align:center;">
+                    <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:8px;font-size:14px;font-weight:600;">Mở Dashboard tổng hợp</a>
+                  </div>`
+                : ""
+            }
+          </div>
+          <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px 22px;text-align:center;font-size:12px;color:#64748b;">
+            Email cảnh báo tự động từ hệ thống Smart Toilet AIoT &amp; Hộp thư góp ý học sinh.
+          </div>
+        </div>
+      </div>
+    `,
+  });
+
+  return { sent: true, recipients, subject };
+}
+
+export async function sendTestToiletAlertEmail(
+  rawRecipients: string,
+  originUrl?: string,
+  school?: SchoolInfo,
+): Promise<{ recipients: string[] }> {
+  const recipients = parseEmailList(rawRecipients);
+  if (recipients.length === 0) {
+    throw new Error("Vui lòng nhập ít nhất một email GV phụ trách Smart Toilet trước khi gửi thử.");
+  }
+
+  const schoolName = school?.name?.trim() || "";
+  const { transporter, from } = createSmtpTransporter(schoolName);
+  const nowStr = formatVietnamTime(new Date().toISOString());
+  const baseUrl = (originUrl || process.env.APP_URL || "").replace(/\/+$/, "");
+  const dashboardUrl = baseUrl ? `${baseUrl}/giao-vien` : "";
+  const schoolTag = schoolName ? `[${schoolName}] ` : "";
+
+  await transporter.sendMail({
+    from,
+    to: recipients.join(", "),
+    subject: `[Kiểm tra cảnh báo Smart Toilet] ${schoolTag}Kết nối Email thành công`,
+    text: [
+      `SMART TOILET AIoT${schoolName ? ` – ${schoolName}` : ""}`,
+      "----------------------------------------",
+      "Đây là email kiểm tra cấu hình nhận cảnh báo cảm biến Smart Toilet cho giáo viên phụ trách.",
+      `Thời gian gửi thử: ${nowStr}`,
+      ...(dashboardUrl ? [`Mở Dashboard: ${dashboardUrl}`] : []),
+    ].join("\n"),
+    html: `
+      <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;padding:20px;color:#1e293b;line-height:1.6;">
+        <div style="border:1px solid #e2e8f0;border-radius:12px;padding:24px;background:#ffffff;">
+          <h2 style="margin:0 0 8px 0;font-size:18px;color:#0f172a;">Kiểm tra Email cảnh báo Smart Toilet AIoT</h2>
+          ${schoolName ? `<p style="margin:0 0 8px 0;font-size:13px;font-weight:600;color:#4f46e5;">${escapeHtml(schoolName)}</p>` : ""}
+          <p style="margin:0 0 12px 0;font-size:14px;color:#475569;">
+            Hệ thống đã kết nối thành công! Khi cảm biến nhà vệ sinh thông minh phát hiện bất thường hoặc vượt ngưỡng, email cảnh báo sẽ tự động gửi về địa chỉ này.
+          </p>
+          <p style="margin:0 0 16px 0;font-size:13px;color:#64748b;">Thời gian gửi thử: <strong>${escapeHtml(nowStr)}</strong></p>
+          ${
+            dashboardUrl
+              ? `<a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600;">Mở Dashboard tổng hợp</a>`
               : ""
           }
         </div>

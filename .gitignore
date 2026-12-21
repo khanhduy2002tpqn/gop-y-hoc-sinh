@@ -47,3 +47,4 @@ next-env.d.ts
 # cau hinh tai khoan va email nhom (khong dua len git)
 /config/*
 !/config/teachers.example.json
+.vercel

@@ -23,12 +23,14 @@ export async function login(_prev: string | null, formData: FormData): Promise<s
 
   await createSession(user);
   revalidatePath("/giao-vien");
+  revalidatePath("/giao-vien/gop-y");
   return null;
 }
 
 export async function logout() {
   await destroySession();
   revalidatePath("/giao-vien");
+  revalidatePath("/giao-vien/gop-y");
 }
 
 async function requireSession(): Promise<SessionUser> {
@@ -59,6 +61,7 @@ export async function setStatus(id: string, status: Status) {
 
   await db.updateStatus(id, status, school.id);
   revalidatePath("/giao-vien");
+  revalidatePath("/giao-vien/gop-y");
 }
 
 export async function removeFeedback(id: string) {
@@ -66,6 +69,7 @@ export async function removeFeedback(id: string) {
   const school = await getCurrentSchool();
   await db.deleteFeedback(id, school.id);
   revalidatePath("/giao-vien");
+  revalidatePath("/giao-vien/gop-y");
 }
 
 export async function reclassify(id: string) {
@@ -94,4 +98,5 @@ export async function reclassify(id: string) {
   }
 
   revalidatePath("/giao-vien");
+  revalidatePath("/giao-vien/gop-y");
 }
