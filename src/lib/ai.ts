@@ -1,5 +1,6 @@
 import "server-only";
 import { GoogleGenAI } from "@google/genai";
+import { getAllGeminiKeys, getEnvGeminiKeys } from "./gemini-keys";
 import {
   CATEGORIES,
   PRIORITIES,
@@ -10,7 +11,160 @@ import {
   type Sentiment,
 } from "./types";
 
-const MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
+const DEFAULT_MODEL = (process.env.GEMINI_MODEL || "gemini-3.1-flash-lite").trim() || "gemini-3.1-flash-lite";
+const AUDIO_MODEL =
+  (process.env.GEMINI_AUDIO_MODEL || process.env.GEMINI_MODEL || "gemini-3.1-flash-lite").trim() ||
+  "gemini-3.1-flash-lite";
+
+const QUOTA_COOLDOWN_MS = 10 * 60 * 1000; // 10 phút tạm nghỉ cho key hết quota / 429
+const AUTH_COOLDOWN_MS = 60 * 60 * 1000;  // 60 phút cho key sai / bị vô hiệu hóa
+
+const clientCache = new Map<string, GoogleGenAI>();
+const keyCooldownUntil = new Map<string, number>();
+let activeKeyCursor = 0;
+
+function getClientForKey(apiKey: string): GoogleGenAI {
+  let c = clientCache.get(apiKey);
+  if (!c) {
+    c = new GoogleGenAI({ apiKey });
+    clientCache.set(apiKey, c);
+  }
+  return c;
+}
+
+function getErrorInfo(err: unknown): { status: number; message: string } {
+  const obj = err as { status?: unknown; code?: unknown; message?: unknown } | null;
+  const status = Number(obj?.status ?? obj?.code ?? 0) || 0;
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return { status, message };
+}
+
+function classifyGeminiError(err: unknown): "quota" | "auth" | "model_not_found" | "other" {
+  const { status, message } = getErrorInfo(err);
+  const lower = message.toLowerCase();
+
+  if (
+    status === 429 ||
+    lower.includes("429") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("quota") ||
+    lower.includes("rate limit") ||
+    lower.includes("too many requests")
+  ) {
+    return "quota";
+  }
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    lower.includes("api key not valid") ||
+    lower.includes("api_key_invalid") ||
+    lower.includes("permission_denied") ||
+    lower.includes("unauthenticated")
+  ) {
+    return "auth";
+  }
+
+  if (
+    status === 404 ||
+    lower.includes("404") ||
+    lower.includes("not_found") ||
+    lower.includes("is not found for api version")
+  ) {
+    return "model_not_found";
+  }
+
+  return "other";
+}
+
+function getCandidateModels(preferred: string): string[] {
+  const trimmed = preferred.trim() || "gemini-3.1-flash-lite";
+  const list = [trimmed];
+  if (trimmed === "gemini-3.1-flash-lite") {
+    list.push("gemini-3.1-flash-lite-preview");
+  } else if (trimmed === "gemini-3.1-flash-lite-preview") {
+    list.push("gemini-3.1-flash-lite");
+  }
+  return list;
+}
+
+async function runWithGeminiKeyRotation<T>(
+  preferredModel: string,
+  executor: (ai: GoogleGenAI, model: string) => Promise<T>,
+): Promise<{ result: T; model: string; keySlot: number; keysTried: number }> {
+  const keys = await getAllGeminiKeys();
+  if (keys.length === 0) {
+    throw new Error("Chưa cấu hình GEMINI_API_KEY / GEMINI_API_KEYS trên máy chủ.");
+  }
+
+  const now = Date.now();
+  const orderedIndices: number[] = [];
+  const start = activeKeyCursor % keys.length;
+
+  // Ưu tiên các key không đang trong thời gian chờ cooldown
+  for (let offset = 0; offset < keys.length; offset++) {
+    const idx = (start + offset) % keys.length;
+    const until = keyCooldownUntil.get(keys[idx]) ?? 0;
+    if (until <= now) orderedIndices.push(idx);
+  }
+  // Nếu tất cả key đều đang cooldown, thử lại hết 1 vòng phòng trường hợp quota vừa reset
+  if (orderedIndices.length === 0) {
+    for (let offset = 0; offset < keys.length; offset++) {
+      orderedIndices.push((start + offset) % keys.length);
+    }
+  }
+
+  const candidateModels = getCandidateModels(preferredModel);
+  let lastErr: unknown = null;
+  let keysTried = 0;
+
+  for (const idx of orderedIndices) {
+    const key = keys[idx];
+    const ai = getClientForKey(key);
+    keysTried++;
+
+    let switchKey = false;
+    for (const model of candidateModels) {
+      try {
+        const result = await executor(ai, model);
+        keyCooldownUntil.delete(key);
+        activeKeyCursor = idx;
+        return { result, model, keySlot: idx + 1, keysTried };
+      } catch (err) {
+        lastErr = err;
+        const kind = classifyGeminiError(err);
+        if (kind === "model_not_found") {
+          console.warn(`[AI] Model ${model} không khả dụng trên key #${idx + 1}, thử model dự phòng...`);
+          continue;
+        }
+        if (kind === "quota") {
+          keyCooldownUntil.set(key, Date.now() + QUOTA_COOLDOWN_MS);
+          console.warn(`[AI] Key #${idx + 1} hết quota (429) -> tự động chuyển sang key tiếp theo.`);
+          switchKey = true;
+          break;
+        }
+        if (kind === "auth") {
+          keyCooldownUntil.set(key, Date.now() + AUTH_COOLDOWN_MS);
+          console.warn(`[AI] Key #${idx + 1} lỗi xác thực -> tự động chuyển sang key tiếp theo.`);
+          switchKey = true;
+          break;
+        }
+        // Lỗi mạng/5xx tạm thời: thử chuyển sang key khác nếu còn key
+        console.warn(`[AI] Key #${idx + 1} lỗi tạm thời:`, getErrorInfo(err).message);
+        switchKey = true;
+        break;
+      }
+    }
+
+    if (switchKey) {
+      activeKeyCursor = (idx + 1) % keys.length;
+    }
+  }
+
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("Tất cả Gemini API key đều hết quota hoặc không phản hồi.");
+}
 
 const categoryKeys = Object.keys(CATEGORIES) as Category[];
 const sentimentKeys = Object.keys(SENTIMENTS) as Sentiment[];
@@ -31,6 +185,41 @@ const responseSchema = {
   },
   required: ["category", "sentiment", "priority", "summary", "tags"],
 };
+
+const AUDIO_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    text: { type: "string", description: "Nội dung lời nói tiếng Việt nghe được (hoặc chuỗi rỗng nếu không có)" },
+    loud: { type: "integer", enum: [0, 1] },
+    impact: { type: "integer", enum: [0, 1] },
+    scream: { type: "integer", enum: [0, 1] },
+    violence_words: { type: "integer", enum: [0, 1] },
+  },
+  required: ["text", "loud", "impact", "scream", "violence_words"],
+};
+
+const AUDIO_ANALYSIS_PROMPT = `Analyze this audio from a school restroom safety monitor and respond in Vietnamese ONLY.
+
+Tasks:
+1. Transcribe spoken words to Vietnamese text (if any; return empty string "" if silent or unintelligible).
+2. Detect the following (0 = no, 1 = yes):
+   - loud: Loud or abnormally high volume / commotion
+   - impact: Sudden strong impact / collision / banging / breaking sounds
+   - scream: Screaming, shouting in distress, or crying loudly for help
+   - violence_words: Violence, fighting threats, severe bullying, or abusive/violent threats expressed through spoken words
+
+Return STRICT JSON ONLY with keys: text, loud, impact, scream, violence_words.`;
+
+export interface ToiletAudioAnalysis {
+  text: string;
+  loud: 0 | 1;
+  impact: 0 | 1;
+  scream: 0 | 1;
+  violence_words: 0 | 1;
+  model: string;
+  keySlot: number;
+  keysTried: number;
+}
 
 const SYSTEM_PROMPT = `Bạn là trợ lý phân loại góp ý ẩn danh của học sinh gửi đến giáo viên và nhà trường tại Việt Nam.
 Hãy phân tích góp ý và trả về JSON đúng schema.
@@ -59,24 +248,79 @@ Mức độ ưu tiên (priority):
 
 Không bịa thêm thông tin. Tóm tắt trung lập, tôn trọng, không nêu tên riêng.`;
 
-let client: GoogleGenAI | null = null;
-function getClient() {
-  if (!process.env.GEMINI_API_KEY) return null;
-  if (!client) client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  return client;
-}
-
 export function isAiConfigured() {
-  return Boolean(process.env.GEMINI_API_KEY);
+  return getEnvGeminiKeys().length > 0;
 }
 
-/** Phân loại góp ý bằng Gemini; nếu lỗi hoặc chưa cấu hình API key thì dùng bộ phân loại từ khóa. */
-export async function classifyFeedback(content: string): Promise<Classification> {
-  const ai = getClient();
-  if (ai) {
-    try {
+function extractJsonObject(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    const match = trimmed.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("AI không trả về JSON hợp lệ.");
+    return JSON.parse(match[0]) as Record<string, unknown>;
+  }
+}
+
+/** Phân tích file âm thanh (.wav/.mp3) từ ESP32 bằng gemini-3.1-flash-lite + tự xoay key khi hết quota. */
+export async function analyzeToiletAudio(
+  audioBuffer: Buffer,
+  mimeType = "audio/wav",
+): Promise<ToiletAudioAnalysis> {
+  const base64Audio = audioBuffer.toString("base64");
+
+  const { result, model, keySlot, keysTried } = await runWithGeminiKeyRotation(
+    AUDIO_MODEL,
+    async (ai, candidateModel) => {
       const response = await ai.models.generateContent({
-        model: MODEL,
+        model: candidateModel,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Audio,
+                },
+              },
+              {
+                text: AUDIO_ANALYSIS_PROMPT,
+              },
+            ],
+          },
+        ],
+        config: {
+          responseMimeType: "application/json",
+          responseJsonSchema: AUDIO_RESPONSE_SCHEMA,
+          temperature: 0.1,
+        },
+      });
+      return extractJsonObject(response.text ?? "{}");
+    },
+  );
+
+  const toFlag = (v: unknown): 0 | 1 => (Number(v) === 1 || v === true ? 1 : 0);
+
+  return {
+    text: typeof result.text === "string" ? result.text.trim().slice(0, 300) : "",
+    loud: toFlag(result.loud),
+    impact: toFlag(result.impact),
+    scream: toFlag(result.scream),
+    violence_words: toFlag(result.violence_words),
+    model,
+    keySlot,
+    keysTried,
+  };
+}
+
+/** Phân loại góp ý bằng Gemini (tự xoay key khi hết quota); nếu lỗi hết key thì dùng bộ từ khóa. */
+export async function classifyFeedback(content: string): Promise<Classification> {
+  try {
+    const { result } = await runWithGeminiKeyRotation(DEFAULT_MODEL, async (ai, candidateModel) => {
+      const response = await ai.models.generateContent({
+        model: candidateModel,
         contents: `Góp ý của học sinh:\n"""\n${content}\n"""`,
         config: {
           systemInstruction: SYSTEM_PROMPT,
@@ -85,13 +329,13 @@ export async function classifyFeedback(content: string): Promise<Classification>
           temperature: 0.2,
         },
       });
-      const parsed = JSON.parse(response.text ?? "{}");
-      return normalize(parsed, "gemini", content);
-    } catch (err) {
-      console.error("[AI] Gemini classification failed, using fallback:", err);
-    }
+      return extractJsonObject(response.text ?? "{}");
+    });
+    return normalize(result, "gemini", content);
+  } catch (err) {
+    console.error("[AI] Gemini classification failed, using fallback:", err);
+    return keywordClassify(content);
   }
-  return keywordClassify(content);
 }
 
 function normalize(raw: Record<string, unknown>, aiSource: Classification["aiSource"], content: string): Classification {

@@ -107,6 +107,8 @@ export const TOILET_METRICS = {
 
 export type ToiletMetricKey = keyof typeof TOILET_METRICS;
 
+export type ToiletAlertLogMetric = ToiletMetricKey | "DEVICE_OFFLINE" | "DEVICE_ONLINE";
+
 export const TOILET_METRIC_KEYS = Object.keys(TOILET_METRICS) as ToiletMetricKey[];
 
 export const CRITICAL_TOILET_METRICS: ToiletMetricKey[] = [
@@ -133,16 +135,31 @@ export interface ToiletAlertLog {
   id: string;
   schoolId: string;
   deviceId: string;
-  metric: ToiletMetricKey;
+  metric: ToiletAlertLogMetric;
   recipients: string;
   subject: string;
   sentAt: string;
+}
+
+export interface ToiletDeviceRecord {
+  schoolId: string;
+  deviceId: string;
+  lastSeenAt: string;
+  status: "online" | "offline";
+  offlineNotifiedAt: string | null;
+  rssi: number | null;
+  uptimeSec: number | null;
+  firmwareVersion: string;
+  lastOrigin: string;
 }
 
 export interface ToiletAlertConfig {
   recipientEmails: string;
   cooldownMinutes: number;
   deviceKey: string;
+  offlineAlertEnabled: boolean;
+  offlineTimeoutMinutes: number;
+  onlineRecoveryAlertEnabled: boolean;
   enabledMetrics: Record<ToiletMetricKey, boolean>;
   thresholds: Record<ToiletMetricKey, number>;
 }
@@ -155,6 +172,11 @@ export interface TimeSeriesPoint {
 export interface ToiletDashboardData {
   deviceId: string;
   lastUpdatedAt: string | null;
+  lastHeartbeatAt: string | null;
+  deviceStatus: "online" | "offline" | "unknown";
+  deviceRssi: number | null;
+  offlineTimeoutMinutes: number;
+  offlineAlertEnabled: boolean;
   isOnline: boolean;
   systemStatus: "stable" | "alert";
   latestValues: Record<ToiletMetricKey, number>;
@@ -181,6 +203,9 @@ export function getDefaultToiletAlertConfig(): ToiletAlertConfig {
     recipientEmails: "",
     cooldownMinutes: 5,
     deviceKey: process.env.TOILET_DEVICE_KEY?.trim() || "demo-key",
+    offlineAlertEnabled: true,
+    offlineTimeoutMinutes: 5,
+    onlineRecoveryAlertEnabled: true,
     enabledMetrics,
     thresholds,
   };
@@ -188,4 +213,11 @@ export function getDefaultToiletAlertConfig(): ToiletAlertConfig {
 
 export function isToiletMetricKey(k: string): k is ToiletMetricKey {
   return k in TOILET_METRICS;
+}
+
+export function getToiletAlertLogLabel(metric: string): string {
+  if (metric === "DEVICE_OFFLINE") return "ESP32 mất kết nối";
+  if (metric === "DEVICE_ONLINE") return "ESP32 kết nối lại";
+  if (isToiletMetricKey(metric)) return TOILET_METRICS[metric].shortLabel;
+  return metric;
 }

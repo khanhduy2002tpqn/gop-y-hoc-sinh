@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SessionUser } from "@/lib/teacher-config";
 import {
+  getToiletAlertLogLabel,
   TOILET_METRIC_KEYS,
   TOILET_METRICS,
   type TimeSeriesPoint,
@@ -466,20 +467,31 @@ export default function UnifiedDashboard({
             <div className="flex items-center gap-2.5">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                  toilet.isOnline
+                  toilet.deviceStatus === "online"
                     ? "bg-emerald-100 text-emerald-800"
-                    : "bg-slate-100 text-slate-600"
+                    : toilet.deviceStatus === "offline"
+                      ? "bg-red-100 text-red-800"
+                      : "bg-slate-100 text-slate-600"
                 }`}
               >
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    toilet.isOnline ? "bg-emerald-500" : "bg-slate-400"
+                    toilet.deviceStatus === "online"
+                      ? "bg-emerald-500"
+                      : toilet.deviceStatus === "offline"
+                        ? "bg-red-500"
+                        : "bg-slate-400"
                   }`}
                 />
-                {toilet.isOnline ? "Trực tuyến" : "Chờ tín hiệu"}
+                {toilet.deviceStatus === "online"
+                  ? "Trực tuyến"
+                  : toilet.deviceStatus === "offline"
+                    ? `Mất kết nối (> ${toilet.offlineTimeoutMinutes}p)`
+                    : "Chờ tín hiệu"}
               </span>
               <span className="text-xs font-medium text-slate-500">
                 {toilet.deviceId} · {formatShortTime(toilet.lastUpdatedAt)}
+                {toilet.deviceRssi !== null ? ` · Wi-Fi ${toilet.deviceRssi} dBm` : ""}
               </span>
             </div>
 
@@ -785,8 +797,12 @@ export default function UnifiedDashboard({
                       key={log.id}
                       className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"
                     >
-                      <span className="truncate font-semibold text-red-700">
-                        {TOILET_METRICS[log.metric]?.shortLabel ?? log.metric}
+                      <span
+                        className={`truncate font-semibold ${
+                          log.metric === "DEVICE_ONLINE" ? "text-emerald-700" : "text-red-700"
+                        }`}
+                      >
+                        {getToiletAlertLogLabel(log.metric)}
                       </span>
                       <span className="truncate text-slate-500">{log.recipients}</span>
                       <span className="shrink-0 text-slate-400">{formatShortTime(log.sentAt)}</span>

@@ -415,3 +415,151 @@ export async function sendTestToiletAlertEmail(
 
   return { recipients };
 }
+
+export async function sendDeviceOfflineEmail(input: {
+  deviceId: string;
+  lastSeenAt: string;
+  timeoutMinutes: number;
+  rawRecipients: string;
+  originUrl?: string;
+  school?: SchoolInfo;
+}): Promise<{ sent: boolean; recipients: string[]; subject?: string; reason?: string }> {
+  const recipients = parseEmailList(input.rawRecipients);
+  if (recipients.length === 0) return { sent: false, recipients: [], reason: "no_recipient" };
+  if (!isMailConfigured()) return { sent: false, recipients, reason: "smtp_not_configured" };
+
+  const schoolName = input.school?.name?.trim() || "";
+  const { transporter, from } = createSmtpTransporter(schoolName);
+  const schoolTag = schoolName ? `[${schoolName}] ` : "";
+  const subject = `[CẢNH BÁO MẤT KẾT NỐI] ${schoolTag}Thiết bị ESP32 (${input.deviceId}) đã tắt hoặc mất mạng`;
+
+  const lastSeenStr = formatVietnamTime(input.lastSeenAt);
+  const nowStr = formatVietnamTime(new Date().toISOString());
+  const baseUrl = (input.originUrl || process.env.APP_URL || "").replace(/\/+$/, "");
+  const dashboardUrl = baseUrl ? `${baseUrl}/giao-vien` : "";
+
+  const textLines = [
+    `CẢNH BÁO THIẾT BỊ SMART TOILET MẤT KẾT NỐI${schoolName ? ` – ${schoolName}` : ""}`,
+    "----------------------------------------",
+    `Thiết bị: ${input.deviceId}`,
+    `Tín hiệu cuối cùng lúc: ${lastSeenStr}`,
+    `Thời điểm phát hiện mất kết nối: ${nowStr} (quá ${input.timeoutMinutes} phút không nhận được nhịp tim)`,
+    "",
+    "Nguyên nhân thường gặp: ESP32 bị tắt/rút nguồn điện, mất điện khu vực, hoặc mất kết nối Wi-Fi.",
+    "Vui lòng kiểm tra nguồn điện và bộ phát Wi-Fi tại khu vực nhà vệ sinh.",
+    ...(dashboardUrl ? ["", `Mở Dashboard giám sát: ${dashboardUrl}`] : []),
+  ];
+
+  await transporter.sendMail({
+    from,
+    to: recipients.join(", "),
+    subject,
+    text: textLines.join("\n"),
+    html: `
+      <div style="font-family:Arial,Helvetica,sans-serif;background:#f8fafc;padding:20px;margin:0;color:#1e293b;">
+        <div style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;">
+          <div style="background:#b91c1c;color:#ffffff;padding:16px 22px;">
+            <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;opacity:0.9;">
+              HAPPY SCHOOL 4.0 · GIÁM SÁT THIẾT BỊ ESP32${schoolName ? ` · ${escapeHtml(schoolName)}` : ""}
+            </div>
+            <h2 style="margin:6px 0 0 0;font-size:19px;">Thiết bị ${escapeHtml(input.deviceId)} bị tắt hoặc mất kết nối</h2>
+          </div>
+          <div style="padding:20px 22px;">
+            <p style="margin:0 0 14px 0;font-size:14px;color:#334155;">
+              Hệ thống không nhận được tín hiệu hoạt động từ mạch ESP32 <strong>${escapeHtml(input.deviceId)}</strong> trong hơn <strong>${input.timeoutMinutes} phút</strong>.
+            </p>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;">
+              <tr>
+                <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;width:42%;">Tín hiệu cuối cùng</td>
+                <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-weight:600;color:#0f172a;">${escapeHtml(lastSeenStr)}</td>
+              </tr>
+              <tr>
+                <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;">Thời điểm cảnh báo</td>
+                <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-weight:600;color:#b91c1c;">${escapeHtml(nowStr)}</td>
+              </tr>
+              <tr>
+                <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;">Khả năng sự cố</td>
+                <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#334155;">Mất nguồn điện, rút dây nguồn hoặc rớt mạng Wi-Fi</td>
+              </tr>
+            </table>
+            ${
+              dashboardUrl
+                ? `<div style="text-align:center;">
+                    <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:8px;font-size:14px;font-weight:600;">Kiểm tra trên Dashboard</a>
+                  </div>`
+                : ""
+            }
+          </div>
+          <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px 22px;text-align:center;font-size:12px;color:#64748b;">
+            Khi thiết bị hoạt động trở lại, hệ thống sẽ tự động gửi email xác nhận.
+          </div>
+        </div>
+      </div>
+    `,
+  });
+
+  return { sent: true, recipients, subject };
+}
+
+export async function sendDeviceOnlineEmail(input: {
+  deviceId: string;
+  recoveredAt: string;
+  offlineSince: string | null;
+  rawRecipients: string;
+  originUrl?: string;
+  school?: SchoolInfo;
+}): Promise<{ sent: boolean; recipients: string[]; subject?: string; reason?: string }> {
+  const recipients = parseEmailList(input.rawRecipients);
+  if (recipients.length === 0) return { sent: false, recipients: [], reason: "no_recipient" };
+  if (!isMailConfigured()) return { sent: false, recipients, reason: "smtp_not_configured" };
+
+  const schoolName = input.school?.name?.trim() || "";
+  const { transporter, from } = createSmtpTransporter(schoolName);
+  const schoolTag = schoolName ? `[${schoolName}] ` : "";
+  const subject = `[ĐÃ KẾT NỐI LẠI] ${schoolTag}Thiết bị ESP32 (${input.deviceId}) hoạt động bình thường`;
+
+  const recoveredStr = formatVietnamTime(input.recoveredAt);
+  const offlineStr = input.offlineSince ? formatVietnamTime(input.offlineSince) : "Không rõ";
+  const baseUrl = (input.originUrl || process.env.APP_URL || "").replace(/\/+$/, "");
+  const dashboardUrl = baseUrl ? `${baseUrl}/giao-vien` : "";
+
+  await transporter.sendMail({
+    from,
+    to: recipients.join(", "),
+    subject,
+    text: [
+      `THIẾT BỊ SMART TOILET ĐÃ HOẠT ĐỘNG TRỞ LẠI${schoolName ? ` – ${schoolName}` : ""}`,
+      "----------------------------------------",
+      `Thiết bị: ${input.deviceId}`,
+      `Kết nối lại lúc: ${recoveredStr}`,
+      `Mất kết nối từ: ${offlineStr}`,
+      ...(dashboardUrl ? ["", `Mở Dashboard: ${dashboardUrl}`] : []),
+    ].join("\n"),
+    html: `
+      <div style="font-family:Arial,Helvetica,sans-serif;background:#f8fafc;padding:20px;margin:0;color:#1e293b;">
+        <div style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;">
+          <div style="background:#059669;color:#ffffff;padding:16px 22px;">
+            <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;opacity:0.9;">
+              HAPPY SCHOOL 4.0 · GIÁM SÁT THIẾT BỊ ESP32${schoolName ? ` · ${escapeHtml(schoolName)}` : ""}
+            </div>
+            <h2 style="margin:6px 0 0 0;font-size:19px;">Thiết bị ${escapeHtml(input.deviceId)} đã hoạt động trở lại</h2>
+          </div>
+          <div style="padding:20px 22px;">
+            <p style="margin:0 0 14px 0;font-size:14px;color:#334155;">
+              Mạch ESP32 <strong>${escapeHtml(input.deviceId)}</strong> vừa gửi tín hiệu trở lại lúc <strong>${escapeHtml(recoveredStr)}</strong> (trước đó mất kết nối từ ${escapeHtml(offlineStr)}).
+            </p>
+            ${
+              dashboardUrl
+                ? `<div style="text-align:center;">
+                    <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:8px;font-size:14px;font-weight:600;">Mở Dashboard giám sát</a>
+                  </div>`
+                : ""
+            }
+          </div>
+        </div>
+      </div>
+    `,
+  });
+
+  return { sent: true, recipients, subject };
+}

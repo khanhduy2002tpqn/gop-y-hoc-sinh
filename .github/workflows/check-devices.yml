@@ -1,0 +1,24 @@
+name: Check ESP32 Offline Status
+
+on:
+  schedule:
+    # Kiểm tra mỗi 5 phút xem ESP32 của các trường có bị tắt / mất kết nối không
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  check-devices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Vercel /api/cron/check-devices
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          BASE_URL="${APP_URL:-https://gop-y-hoc-sinh.vercel.app}"
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Thiếu secret CRON_SECRET trong GitHub Repository Secrets!"
+            exit 1
+          fi
+          curl -fsS -H "Authorization: Bearer $CRON_SECRET" "${BASE_URL%/}/api/cron/check-devices"
+          echo ""

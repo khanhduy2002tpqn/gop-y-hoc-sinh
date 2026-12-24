@@ -3,6 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { createSession, getSession } from "@/lib/auth";
+import {
+  getGeminiKeyPoolSummary,
+  getStoredGeminiKeys,
+  parseGeminiKeyList,
+  saveStoredGeminiKeys,
+} from "@/lib/gemini-keys";
 import { sendTestEmailToGroup, sendTestToiletAlertEmail } from "@/lib/mail";
 import { getCurrentSchool } from "@/lib/school";
 import {
@@ -121,5 +127,64 @@ export async function testToiletEmailAction(
         ? "Đăng nhập Gmail SMTP thất bại (sai SMTP_USER hoặc mã App Password 16 ký tự trong SMTP_PASS)."
         : raw;
     return { ok: false, error: friendly };
+  }
+}
+
+export interface GeminiPoolSummary {
+  model: string;
+  envKeysMasked: string[];
+  storedKeysMasked: { index: number; masked: string }[];
+  totalCount: number;
+}
+
+export async function addGeminiBackupKeysAction(
+  rawKeys: string,
+): Promise<{ ok: true; message: string; pool: GeminiPoolSummary } | { ok: false; error: string }> {
+  try {
+    await requireAdmin();
+    const incoming = parseGeminiKeyList(rawKeys);
+    if (incoming.length === 0) {
+      return { ok: false, error: "Vui lòng nhập ít nhất 1 Gemini API Key hợp lệ." };
+    }
+    const existing = await getStoredGeminiKeys(true);
+    await saveStoredGeminiKeys([...existing, ...incoming]);
+    const pool = await getGeminiKeyPoolSummary();
+    revalidatePath("/giao-vien/cau-hinh");
+    return {
+      ok: true,
+      message: `Đã thêm ${incoming.length} Gemini API Key dự phòng (tổng ${pool.totalCount} key đang hoạt động).`,
+      pool,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Không thể lưu Gemini API Key.",
+    };
+  }
+}
+
+export async function removeGeminiBackupKeyAction(
+  index: number,
+): Promise<{ ok: true; message: string; pool: GeminiPoolSummary } | { ok: false; error: string }> {
+  try {
+    await requireAdmin();
+    const existing = await getStoredGeminiKeys(true);
+    if (index < 0 || index >= existing.length) {
+      return { ok: false, error: "Không tìm thấy key cần xóa." };
+    }
+    const next = existing.filter((_, idx) => idx !== index);
+    await saveStoredGeminiKeys(next);
+    const pool = await getGeminiKeyPoolSummary();
+    revalidatePath("/giao-vien/cau-hinh");
+    return {
+      ok: true,
+      message: `Đã xóa key dự phòng (còn ${pool.totalCount} key khả dụng).`,
+      pool,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Không thể xóa Gemini API Key.",
+    };
   }
 }

@@ -10,10 +10,13 @@ import {
 } from "@/lib/toilet";
 import type { Category } from "@/lib/types";
 import {
+  addGeminiBackupKeysAction,
+  removeGeminiBackupKeyAction,
   saveAdminSettingsAction,
   saveToiletConfigAction,
   testGroupEmailAction,
   testToiletEmailAction,
+  type GeminiPoolSummary,
 } from "./actions";
 
 type SettingsTab = "toilet" | "groups" | "admin";
@@ -43,10 +46,12 @@ interface GroupDraft {
 export default function SettingsWorkspace({
   initialSettings,
   initialToiletConfig,
+  initialGeminiPool,
   smtpSender,
 }: {
   initialSettings: AdminUiSettings;
   initialToiletConfig: ToiletAlertConfig;
+  initialGeminiPool: GeminiPoolSummary;
   smtpSender: string | null;
 }) {
   const [tab, setTab] = useState<SettingsTab>("toilet");
@@ -61,6 +66,15 @@ export default function SettingsWorkspace({
   const [toiletEmails, setToiletEmails] = useState(initialToiletConfig.recipientEmails);
   const [cooldownMinutes, setCooldownMinutes] = useState(initialToiletConfig.cooldownMinutes);
   const [deviceKey, setDeviceKey] = useState(initialToiletConfig.deviceKey);
+  const [offlineAlertEnabled, setOfflineAlertEnabled] = useState(
+    initialToiletConfig.offlineAlertEnabled,
+  );
+  const [offlineTimeoutMinutes, setOfflineTimeoutMinutes] = useState(
+    initialToiletConfig.offlineTimeoutMinutes,
+  );
+  const [onlineRecoveryAlertEnabled, setOnlineRecoveryAlertEnabled] = useState(
+    initialToiletConfig.onlineRecoveryAlertEnabled,
+  );
   const [enabledMetrics, setEnabledMetrics] = useState<Record<ToiletMetricKey, boolean>>(
     initialToiletConfig.enabledMetrics,
   );
@@ -71,6 +85,12 @@ export default function SettingsWorkspace({
   const [toiletTestMsg, setToiletTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingToilet, setTestingToilet] = useState(false);
   const [savingToilet, startSaveToilet] = useTransition();
+
+  // --- State: Gemini Key Pool (Xoay key khi hết quota) ---
+  const [geminiPool, setGeminiPool] = useState<GeminiPoolSummary>(initialGeminiPool);
+  const [newGeminiKeys, setNewGeminiKeys] = useState("");
+  const [geminiMsg, setGeminiMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingGeminiKeys, startSaveGeminiKeys] = useTransition();
 
   // --- State: Admin & 11 Groups ---
   const [adminUsername, setAdminUsername] = useState(initialSettings.adminUsername);
@@ -111,10 +131,40 @@ export default function SettingsWorkspace({
         recipientEmails: toiletEmails,
         cooldownMinutes,
         deviceKey,
+        offlineAlertEnabled,
+        offlineTimeoutMinutes,
+        onlineRecoveryAlertEnabled,
         enabledMetrics,
         thresholds,
       });
       setToiletBanner(res.ok ? { ok: true, text: res.message } : { ok: false, text: res.error });
+    });
+  };
+
+  const handleAddGeminiKeys = () => {
+    setGeminiMsg(null);
+    startSaveGeminiKeys(async () => {
+      const res = await addGeminiBackupKeysAction(newGeminiKeys);
+      if (res.ok) {
+        setGeminiPool(res.pool);
+        setNewGeminiKeys("");
+        setGeminiMsg({ ok: true, text: res.message });
+      } else {
+        setGeminiMsg({ ok: false, text: res.error });
+      }
+    });
+  };
+
+  const handleRemoveGeminiKey = (index: number) => {
+    setGeminiMsg(null);
+    startSaveGeminiKeys(async () => {
+      const res = await removeGeminiBackupKeyAction(index);
+      if (res.ok) {
+        setGeminiPool(res.pool);
+        setGeminiMsg({ ok: true, text: res.message });
+      } else {
+        setGeminiMsg({ ok: false, text: res.error });
+      }
     });
   };
 
@@ -301,7 +351,8 @@ export default function SettingsWorkspace({
             <div>
               <h2 className="text-base font-bold text-slate-900">Cảnh báo Smart Toilet AIoT</h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Gửi mail tự động khi cảm biến vượt ngưỡng. Endpoint: <code>/api/telemetry</code>
+                Gửi mail tự động khi cảm biến vượt ngưỡng hoặc ESP32 tắt nguồn. API:{" "}
+                <code>/api/telemetry</code> · <code>/api/toilet/analyze</code>
               </p>
             </div>
             <button
@@ -456,6 +507,141 @@ export default function SettingsWorkspace({
                 );
               })}
             </div>
+          </div>
+
+          {/* Giám sát ESP32 tắt nguồn / mất kết nối */}
+          <div className="mt-6 rounded-xl bg-slate-50/80 p-4 ring-1 ring-slate-200/80">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Cảnh báo ESP32 tắt nguồn / mất kết nối
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  ESP32 gửi nhịp tim mỗi 60 giây. Nếu quá thời gian chờ không nhận tín hiệu, hệ thống sẽ tự gửi Email báo tắt.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={offlineAlertEnabled}
+                aria-label="Bật cảnh báo khi ESP32 tắt nguồn"
+                onClick={() => setOfflineAlertEnabled((v) => !v)}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  offlineAlertEnabled ? "bg-indigo-600" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    offlineAlertEnabled ? "translate-x-4.5" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-6 text-xs text-slate-700">
+              <label className="flex items-center gap-2">
+                <span className="font-semibold">Báo tắt sau</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={1440}
+                  disabled={!offlineAlertEnabled}
+                  value={offlineTimeoutMinutes}
+                  onChange={(e) =>
+                    setOfflineTimeoutMinutes(Math.max(2, Number(e.target.value) || 5))
+                  }
+                  className="w-16 rounded-md border border-slate-200 bg-white px-2 py-1 text-center font-semibold text-slate-800 disabled:bg-slate-100"
+                />
+                <span>phút không có tín hiệu</span>
+              </label>
+
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={!offlineAlertEnabled}
+                  checked={onlineRecoveryAlertEnabled}
+                  onChange={(e) => setOnlineRecoveryAlertEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Gửi email báo lại khi ESP32 kết nối trở lại</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Quản lý Gemini API Key xoay vòng khi hết quota */}
+          <div className="mt-5 rounded-xl bg-slate-50/80 p-4 ring-1 ring-slate-200/80">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Gemini AI phân tích âm thanh &amp; Tự động đổi Key khi hết quota
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Model đang dùng: <strong className="text-slate-800">{geminiPool.model}</strong> · Tổng{" "}
+                  <strong className="text-indigo-700">{geminiPool.totalCount} key</strong> sẵn sàng tự xoay khi gặp lỗi 429/hết quota.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {geminiPool.envKeysMasked.map((masked, idx) => (
+                <span
+                  key={`env-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-mono text-slate-700 ring-1 ring-slate-200"
+                >
+                  <span className="rounded bg-emerald-100 px-1 py-0.5 font-sans text-[10px] font-bold text-emerald-700">
+                    Env #{idx + 1}
+                  </span>
+                  {masked}
+                </span>
+              ))}
+              {geminiPool.storedKeysMasked.map((item) => (
+                <span
+                  key={`stored-${item.index}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-mono text-slate-700 ring-1 ring-indigo-200"
+                >
+                  <span className="rounded bg-indigo-100 px-1 py-0.5 font-sans text-[10px] font-bold text-indigo-700">
+                    Dự phòng
+                  </span>
+                  {item.masked}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveGeminiKey(item.index)}
+                    disabled={savingGeminiKeys}
+                    title="Xóa key dự phòng này"
+                    className="ml-0.5 text-slate-400 hover:text-red-600"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={newGeminiKeys}
+                onChange={(e) => setNewGeminiKeys(e.target.value)}
+                placeholder="Dán thêm Gemini API Key dự phòng (nhiều key cách nhau bởi dấu phẩy)"
+                className={inputCls}
+              />
+              <button
+                type="button"
+                onClick={handleAddGeminiKeys}
+                disabled={savingGeminiKeys || newGeminiKeys.trim().length < 10}
+                className="shrink-0 rounded-lg bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-900 disabled:opacity-50"
+              >
+                {savingGeminiKeys ? "Đang lưu..." : "Thêm key dự phòng"}
+              </button>
+            </div>
+            {geminiMsg && (
+              <p
+                className={`mt-1.5 text-xs font-medium ${
+                  geminiMsg.ok ? "text-emerald-700" : "text-red-600"
+                }`}
+              >
+                {geminiMsg.text}
+              </p>
+            )}
           </div>
         </form>
       )}

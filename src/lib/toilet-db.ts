@@ -11,7 +11,9 @@ import {
   type TimeSeriesPoint,
   type ToiletAlertConfig,
   type ToiletAlertLog,
+  type ToiletAlertLogMetric,
   type ToiletDashboardData,
+  type ToiletDeviceRecord,
   type ToiletEvent,
   type ToiletMetricKey,
 } from "./toilet";
@@ -64,6 +66,22 @@ function ensureToiletSchema() {
       await sql()`
         CREATE INDEX IF NOT EXISTS idx_toilet_alert_logs_school_metric
         ON toilet_alert_logs (school_id, metric, sent_at DESC)`;
+      await sql()`
+        CREATE TABLE IF NOT EXISTS toilet_devices (
+          school_id           TEXT NOT NULL DEFAULT 'default',
+          device_id           TEXT NOT NULL,
+          last_seen_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+          status              TEXT NOT NULL DEFAULT 'online',
+          offline_notified_at TIMESTAMPTZ,
+          rssi                INTEGER,
+          uptime_sec          INTEGER,
+          firmware_version    TEXT NOT NULL DEFAULT '',
+          last_origin         TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (school_id, device_id)
+        )`;
+      await sql()`
+        CREATE INDEX IF NOT EXISTS idx_toilet_devices_status_seen
+        ON toilet_devices (status, last_seen_at ASC)`;
     })().catch((e) => {
       schemaReady = null;
       throw e;
@@ -77,6 +95,26 @@ function ensureToiletSchema() {
 interface LocalToiletStore {
   events: ToiletEvent[];
   alertLogs: ToiletAlertLog[];
+  devices?: ToiletDeviceRecord[];
+}
+
+function getLocalDevicesIndexFile(): string {
+  return path.join(process.cwd(), ".data", "toilet-devices-all.json");
+}
+
+async function readAllLocalDevices(): Promise<ToiletDeviceRecord[]> {
+  try {
+    const raw = JSON.parse(await fs.readFile(getLocalDevicesIndexFile(), "utf8"));
+    return Array.isArray(raw) ? (raw as ToiletDeviceRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeAllLocalDevices(devices: ToiletDeviceRecord[]) {
+  const file = getLocalDevicesIndexFile();
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(devices, null, 2), "utf8");
 }
 
 function getLocalEventsFile(schoolId: string): string {
@@ -139,6 +177,11 @@ function normalizeToiletConfig(raw: Partial<ToiletAlertConfig> | null | undefine
       ? Math.max(1, Math.min(1440, Math.round(raw.cooldownMinutes)))
       : defaults.cooldownMinutes;
 
+  const offlineTimeoutMinutes =
+    typeof raw.offlineTimeoutMinutes === "number" && Number.isFinite(raw.offlineTimeoutMinutes)
+      ? Math.max(2, Math.min(1440, Math.round(raw.offlineTimeoutMinutes)))
+      : defaults.offlineTimeoutMinutes;
+
   return {
     recipientEmails: typeof raw.recipientEmails === "string" ? raw.recipientEmails.trim() : "",
     cooldownMinutes,
@@ -146,6 +189,15 @@ function normalizeToiletConfig(raw: Partial<ToiletAlertConfig> | null | undefine
       typeof raw.deviceKey === "string" && raw.deviceKey.trim()
         ? raw.deviceKey.trim()
         : defaults.deviceKey,
+    offlineAlertEnabled:
+      typeof raw.offlineAlertEnabled === "boolean"
+        ? raw.offlineAlertEnabled
+        : defaults.offlineAlertEnabled,
+    offlineTimeoutMinutes,
+    onlineRecoveryAlertEnabled:
+      typeof raw.onlineRecoveryAlertEnabled === "boolean"
+        ? raw.onlineRecoveryAlertEnabled
+        : defaults.onlineRecoveryAlertEnabled,
     enabledMetrics,
     thresholds,
   };
@@ -215,14 +267,36 @@ function rowToEvent(r: any): ToiletEvent {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function rowToAlertLog(r: any): ToiletAlertLog {
+  const rawMetric = String(r.metric || "DATA0");
+  const metric: ToiletAlertLogMetric =
+    rawMetric === "DEVICE_OFFLINE" || rawMetric === "DEVICE_ONLINE"
+      ? rawMetric
+      : isToiletMetricKey(rawMetric)
+        ? rawMetric
+        : "DATA0";
   return {
     id: String(r.id),
     schoolId: typeof r.school_id === "string" ? r.school_id : "default",
     deviceId: String(r.device_id || "toilet-01"),
-    metric: isToiletMetricKey(String(r.metric)) ? (String(r.metric) as ToiletMetricKey) : "DATA0",
+    metric,
     recipients: String(r.recipients || ""),
     subject: String(r.subject || ""),
     sentAt: new Date(r.sent_at).toISOString(),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rowToDevice(r: any): ToiletDeviceRecord {
+  return {
+    schoolId: typeof r.school_id === "string" ? r.school_id : "default",
+    deviceId: String(r.device_id || "toilet-01"),
+    lastSeenAt: new Date(r.last_seen_at).toISOString(),
+    status: r.status === "offline" ? "offline" : "online",
+    offlineNotifiedAt: r.offline_notified_at ? new Date(r.offline_notified_at).toISOString() : null,
+    rssi: typeof r.rssi === "number" && Number.isFinite(r.rssi) ? r.rssi : null,
+    uptimeSec: typeof r.uptime_sec === "number" && Number.isFinite(r.uptime_sec) ? r.uptime_sec : null,
+    firmwareVersion: typeof r.firmware_version === "string" ? r.firmware_version : "",
+    lastOrigin: typeof r.last_origin === "string" ? r.last_origin : "",
   };
 }
 
@@ -311,6 +385,244 @@ export async function recordToiletTelemetry(
   store.events = [...createdEvents, ...store.events].slice(0, 2000);
   await writeLocalToiletStore(normalizedSchool, store);
   return createdEvents;
+}
+
+export async function incrementToiletMetricsFromAudio(
+  schoolId: string,
+  deviceId: string,
+  detections: {
+    violence_words: 0 | 1;
+    impact: 0 | 1;
+    scream: 0 | 1;
+    loud: 0 | 1;
+  },
+  transcript = "",
+): Promise<ToiletEvent[]> {
+  const normalizedSchool = schoolId || "default";
+  const safeDeviceId = deviceId.trim() || "toilet-01";
+
+  const metricsToBump: ToiletMetricKey[] = [];
+  if (detections.violence_words === 1) metricsToBump.push("DATA0");
+  if (detections.loud === 1) metricsToBump.push("DATA3");
+  if (detections.impact === 1) metricsToBump.push("DATA4");
+  if (detections.scream === 1) metricsToBump.push("DATA5");
+
+  if (metricsToBump.length === 0) return [];
+
+  const latestMap = await getLatestValuesByMetric(normalizedSchool, safeDeviceId);
+  const values: Record<string, number> = {};
+  for (const key of metricsToBump) {
+    values[key] = (latestMap[key] ?? 0) + 1;
+  }
+
+  const cleanText = transcript.trim();
+  const detail = cleanText
+    ? `AI (âm thanh) nghe được: "${cleanText.slice(0, 220)}"`
+    : "AI phân tích âm thanh phát hiện bất thường";
+
+  return recordToiletTelemetry(normalizedSchool, safeDeviceId, values, detail);
+}
+
+// ---------------- Device Heartbeat & Offline Watchdog ----------------
+
+export async function touchToiletDevice(input: {
+  schoolId: string;
+  deviceId: string;
+  rssi?: number | null;
+  uptimeSec?: number | null;
+  firmwareVersion?: string;
+  origin?: string;
+}): Promise<{
+  device: ToiletDeviceRecord;
+  wasOffline: boolean;
+  offlineSince: string | null;
+}> {
+  const schoolId = input.schoolId || "default";
+  const deviceId = input.deviceId.trim() || "toilet-01";
+  const nowIso = new Date().toISOString();
+  const rssi = typeof input.rssi === "number" && Number.isFinite(input.rssi) ? Math.round(input.rssi) : null;
+  const uptimeSec =
+    typeof input.uptimeSec === "number" && Number.isFinite(input.uptimeSec)
+      ? Math.max(0, Math.round(input.uptimeSec))
+      : null;
+  const fw = (input.firmwareVersion || "").trim().slice(0, 80);
+  const origin = (input.origin || "").trim().slice(0, 200);
+
+  if (useNeon) {
+    await ensureToiletSchema();
+    const existingRows = await sql()`
+      SELECT * FROM toilet_devices
+      WHERE school_id = ${schoolId} AND device_id = ${deviceId}
+      LIMIT 1`;
+    const existing = existingRows.length > 0 ? rowToDevice(existingRows[0]) : null;
+    const wasOffline = Boolean(existing && existing.status === "offline");
+    const offlineSince = existing?.offlineNotifiedAt ?? existing?.lastSeenAt ?? null;
+
+    await sql()`
+      INSERT INTO toilet_devices (
+        school_id, device_id, last_seen_at, status, offline_notified_at,
+        rssi, uptime_sec, firmware_version, last_origin
+      )
+      VALUES (
+        ${schoolId}, ${deviceId}, ${nowIso}::timestamptz, 'online', NULL,
+        ${rssi}, ${uptimeSec}, ${fw}, ${origin}
+      )
+      ON CONFLICT (school_id, device_id)
+      DO UPDATE SET
+        last_seen_at = EXCLUDED.last_seen_at,
+        status = 'online',
+        offline_notified_at = NULL,
+        rssi = COALESCE(EXCLUDED.rssi, toilet_devices.rssi),
+        uptime_sec = COALESCE(EXCLUDED.uptime_sec, toilet_devices.uptime_sec),
+        firmware_version = CASE WHEN EXCLUDED.firmware_version <> '' THEN EXCLUDED.firmware_version ELSE toilet_devices.firmware_version END,
+        last_origin = CASE WHEN EXCLUDED.last_origin <> '' THEN EXCLUDED.last_origin ELSE toilet_devices.last_origin END`;
+
+    return {
+      device: {
+        schoolId,
+        deviceId,
+        lastSeenAt: nowIso,
+        status: "online",
+        offlineNotifiedAt: null,
+        rssi: rssi ?? existing?.rssi ?? null,
+        uptimeSec: uptimeSec ?? existing?.uptimeSec ?? null,
+        firmwareVersion: fw || existing?.firmwareVersion || "",
+        lastOrigin: origin || existing?.lastOrigin || "",
+      },
+      wasOffline,
+      offlineSince: wasOffline ? offlineSince : null,
+    };
+  }
+
+  const all = await readAllLocalDevices();
+  const idx = all.findIndex((d) => d.schoolId === schoolId && d.deviceId === deviceId);
+  const existing = idx >= 0 ? all[idx] : null;
+  const wasOffline = Boolean(existing && existing.status === "offline");
+  const offlineSince = existing?.offlineNotifiedAt ?? existing?.lastSeenAt ?? null;
+
+  const updated: ToiletDeviceRecord = {
+    schoolId,
+    deviceId,
+    lastSeenAt: nowIso,
+    status: "online",
+    offlineNotifiedAt: null,
+    rssi: rssi ?? existing?.rssi ?? null,
+    uptimeSec: uptimeSec ?? existing?.uptimeSec ?? null,
+    firmwareVersion: fw || existing?.firmwareVersion || "",
+    lastOrigin: origin || existing?.lastOrigin || "",
+  };
+
+  if (idx >= 0) all[idx] = updated;
+  else all.push(updated);
+  await writeAllLocalDevices(all);
+
+  return {
+    device: updated,
+    wasOffline,
+    offlineSince: wasOffline ? offlineSince : null,
+  };
+}
+
+export async function getSchoolPrimaryDevice(schoolId: string): Promise<ToiletDeviceRecord | null> {
+  const normalizedSchool = schoolId || "default";
+  if (useNeon) {
+    await ensureToiletSchema();
+    const rows = await sql()`
+      SELECT * FROM toilet_devices
+      WHERE school_id = ${normalizedSchool}
+      ORDER BY last_seen_at DESC
+      LIMIT 1`;
+    return rows.length > 0 ? rowToDevice(rows[0]) : null;
+  }
+
+  const all = await readAllLocalDevices();
+  const filtered = all
+    .filter((d) => d.schoolId === normalizedSchool)
+    .sort((a, b) => new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime());
+  return filtered[0] ?? null;
+}
+
+export async function checkAndMarkOfflineDevices(): Promise<
+  Array<{
+    device: ToiletDeviceRecord;
+    config: ToiletAlertConfig;
+    timeoutMinutes: number;
+  }>
+> {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  let onlineDevices: ToiletDeviceRecord[] = [];
+  if (useNeon) {
+    await ensureToiletSchema();
+    const rows = await sql()`
+      SELECT * FROM toilet_devices
+      WHERE status = 'online'
+      ORDER BY last_seen_at ASC`;
+    onlineDevices = rows.map(rowToDevice);
+  } else {
+    const all = await readAllLocalDevices();
+    onlineDevices = all.filter((d) => d.status === "online");
+  }
+
+  if (onlineDevices.length === 0) return [];
+
+  const configCache = new Map<string, ToiletAlertConfig>();
+  const newlyOffline: Array<{
+    device: ToiletDeviceRecord;
+    config: ToiletAlertConfig;
+    timeoutMinutes: number;
+  }> = [];
+
+  for (const dev of onlineDevices) {
+    let cfg = configCache.get(dev.schoolId);
+    if (!cfg) {
+      cfg = await getToiletAlertConfig(dev.schoolId);
+      configCache.set(dev.schoolId, cfg);
+    }
+
+    const timeoutMinutes = Math.max(2, cfg.offlineTimeoutMinutes || 5);
+    const elapsedMs = nowMs - new Date(dev.lastSeenAt).getTime();
+    if (elapsedMs < timeoutMinutes * 60 * 1000) continue;
+
+    if (useNeon) {
+      // Atomic guard: chỉ đánh dấu nếu vẫn đang là 'online' để tránh 2 lần cron trùng gửi 2 email
+      const updated = await sql()`
+        UPDATE toilet_devices
+        SET status = 'offline', offline_notified_at = ${nowIso}::timestamptz
+        WHERE school_id = ${dev.schoolId}
+          AND device_id = ${dev.deviceId}
+          AND status = 'online'
+        RETURNING *`;
+      if (updated.length > 0) {
+        newlyOffline.push({
+          device: rowToDevice(updated[0]),
+          config: cfg,
+          timeoutMinutes,
+        });
+      }
+    } else {
+      const all = await readAllLocalDevices();
+      const idx = all.findIndex(
+        (d) => d.schoolId === dev.schoolId && d.deviceId === dev.deviceId && d.status === "online",
+      );
+      if (idx >= 0) {
+        all[idx] = {
+          ...all[idx],
+          status: "offline",
+          offlineNotifiedAt: nowIso,
+        };
+        await writeAllLocalDevices(all);
+        newlyOffline.push({
+          device: all[idx],
+          config: cfg,
+          timeoutMinutes,
+        });
+      }
+    }
+  }
+
+  return newlyOffline;
 }
 
 // ---------------- Alert Cooldown & Thresholds ----------------
@@ -446,12 +758,20 @@ export async function getToiletDashboardData(schoolId = "default"): Promise<Toil
   const now = Date.now();
   const oneDayAgoMs = now - 24 * 60 * 60 * 1000;
   const tenMinAgoMs = now - 10 * 60 * 1000;
-  const fifteenMinAgoMs = now - 15 * 60 * 1000;
+  const offlineTimeoutMinutes = Math.max(2, config.offlineTimeoutMinutes || 5);
+  const offlineCutoffMs = now - offlineTimeoutMinutes * 60 * 1000;
 
+  const primaryDevice = await getSchoolPrimaryDevice(normalizedSchool);
   const lastEvent = events[0] ?? null;
-  const lastUpdatedAt = lastEvent?.createdAt ?? null;
-  const deviceId = lastEvent?.deviceId ?? "toilet-01";
-  const isOnline = lastUpdatedAt ? new Date(lastUpdatedAt).getTime() >= fifteenMinAgoMs : false;
+  const lastHeartbeatAt = primaryDevice?.lastSeenAt ?? null;
+  const lastUpdatedAt = lastHeartbeatAt ?? lastEvent?.createdAt ?? null;
+  const deviceId = primaryDevice?.deviceId ?? lastEvent?.deviceId ?? "toilet-01";
+  const isOnline = lastUpdatedAt ? new Date(lastUpdatedAt).getTime() >= offlineCutoffMs : false;
+  const deviceStatus: "online" | "offline" | "unknown" = !lastUpdatedAt
+    ? "unknown"
+    : isOnline
+      ? "online"
+      : "offline";
 
   const hasRecentCritical = events.some(
     (e) => e.isAlert && new Date(e.createdAt).getTime() >= tenMinAgoMs,
@@ -520,6 +840,11 @@ export async function getToiletDashboardData(schoolId = "default"): Promise<Toil
   return {
     deviceId,
     lastUpdatedAt,
+    lastHeartbeatAt,
+    deviceStatus,
+    deviceRssi: primaryDevice?.rssi ?? null,
+    offlineTimeoutMinutes,
+    offlineAlertEnabled: config.offlineAlertEnabled,
     isOnline,
     systemStatus,
     latestValues,

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { getGeminiKeyPoolSummary } from "@/lib/gemini-keys";
 import { getConfiguredSmtpSender } from "@/lib/mail";
 import { getCurrentSchool } from "@/lib/school";
 import { getAdminUiSettings } from "@/lib/teacher-config";
@@ -27,9 +28,10 @@ export default async function TeacherConfigPage() {
     redirect("/giao-vien");
   }
 
-  const [settings, toiletConfig] = await Promise.all([
+  const [settings, toiletConfig, geminiPool] = await Promise.all([
     getAdminUiSettings(school.id),
     getToiletAlertConfig(school.id),
+    getGeminiKeyPoolSummary(),
   ]);
   const smtpSender = getConfiguredSmtpSender();
 
@@ -41,6 +43,7 @@ export default async function TeacherConfigPage() {
         <SettingsWorkspace
           initialSettings={settings}
           initialToiletConfig={toiletConfig}
+          initialGeminiPool={geminiPool}
           smtpSender={smtpSender}
         />
       </div>

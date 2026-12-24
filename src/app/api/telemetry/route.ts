@@ -1,14 +1,10 @@
 import { NextResponse } from "next/server";
-import { sendToiletAlertEmail } from "@/lib/mail";
 import { getSchoolFromRequest, KNOWN_SCHOOLS } from "@/lib/school";
 import {
-  canSendToiletAlertEmail,
-  countMetricEventsInWindow,
-  getToiletAlertConfig,
-  logToiletAlertEmail,
-  recordToiletTelemetry,
-} from "@/lib/toilet-db";
-import type { ToiletEvent } from "@/lib/toilet";
+  evaluateAndEmailToiletEvents,
+  recordHeartbeatAndNotifyRecovery,
+} from "@/lib/toilet-alerts";
+import { getToiletAlertConfig, recordToiletTelemetry } from "@/lib/toilet-db";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +15,10 @@ export async function POST(req: Request) {
       school_id?: unknown;
       values?: unknown;
       detail?: unknown;
+      heartbeat?: unknown;
+      rssi?: unknown;
+      uptime_sec?: unknown;
+      fw?: unknown;
     } | null;
 
     let school = getSchoolFromRequest(req);
@@ -40,9 +40,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized device key" }, { status: 401 });
     }
 
-    if (!body || typeof body.values !== "object" || body.values === null) {
+    const isHeartbeat = body?.heartbeat === true;
+    const hasValues = Boolean(body && typeof body.values === "object" && body.values !== null);
+
+    if (!body || (!isHeartbeat && !hasValues)) {
       return NextResponse.json(
-        { error: "Payload không hợp lệ (thiếu trường values)." },
+        { error: "Payload không hợp lệ (thiếu trường values hoặc heartbeat)." },
         { status: 400 },
       );
     }
@@ -52,6 +55,32 @@ export async function POST(req: Request) {
         ? body.device_id.trim()
         : "toilet-01";
     const detail = typeof body.detail === "string" ? body.detail : "";
+    const origin = new URL(req.url).origin;
+    const rssi = typeof body.rssi === "number" ? body.rssi : null;
+    const uptimeSec = typeof body.uptime_sec === "number" ? body.uptime_sec : null;
+    const firmwareVersion = typeof body.fw === "string" ? body.fw : "";
+
+    const { recovered } = await recordHeartbeatAndNotifyRecovery({
+      school,
+      deviceId,
+      config,
+      origin,
+      rssi,
+      uptimeSec,
+      firmwareVersion,
+    });
+
+    if (!hasValues) {
+      return NextResponse.json({
+        ok: true,
+        heartbeat: true,
+        school_id: school.id,
+        device_id: deviceId,
+        recovered,
+        recorded: 0,
+        emailed: [],
+      });
+    }
 
     const newEvents = await recordToiletTelemetry(
       school.id,
@@ -60,52 +89,19 @@ export async function POST(req: Request) {
       detail,
     );
 
-    const eventsToEmail: ToiletEvent[] = [];
-    for (const ev of newEvents) {
-      if (!config.enabledMetrics[ev.metric]) continue;
-      const threshold = config.thresholds[ev.metric] ?? 1;
-      const hourlyTotal = await countMetricEventsInWindow(school.id, ev.metric, 60);
-      if (hourlyTotal < threshold) continue;
-
-      const allowed = await canSendToiletAlertEmail(school.id, ev.metric, config.cooldownMinutes);
-      if (allowed) {
-        eventsToEmail.push(ev);
-      }
-    }
-
-    let emailedMetrics: string[] = [];
-    if (eventsToEmail.length > 0 && config.recipientEmails.trim()) {
-      const origin = new URL(req.url).origin;
-      try {
-        const res = await sendToiletAlertEmail(
-          eventsToEmail,
-          config.recipientEmails,
-          origin,
-          school,
-        );
-        if (res.sent) {
-          emailedMetrics = eventsToEmail.map((e) => e.metric);
-          await Promise.all(
-            eventsToEmail.map((ev) =>
-              logToiletAlertEmail({
-                schoolId: school.id,
-                deviceId,
-                metric: ev.metric,
-                recipients: res.recipients.join(", "),
-                subject: res.subject || `Cảnh báo ${ev.metric}`,
-              }),
-            ),
-          );
-        }
-      } catch (mailErr) {
-        console.error("[telemetry] Lỗi gửi email cảnh báo:", mailErr);
-      }
-    }
+    const emailedMetrics = await evaluateAndEmailToiletEvents({
+      school,
+      deviceId,
+      newEvents,
+      config,
+      origin,
+    });
 
     return NextResponse.json({
       ok: true,
       school_id: school.id,
       device_id: deviceId,
+      recovered,
       recorded: newEvents.length,
       emailed: emailedMetrics,
     });
