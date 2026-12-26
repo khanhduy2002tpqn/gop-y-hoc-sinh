@@ -420,15 +420,30 @@ export async function recordToiletTelemetry(
   const createdEvents: ToiletEvent[] = [];
   const safeClipId = audioClipId?.trim() || "";
 
-  for (const [rawKey, rawVal] of Object.entries(values)) {
-    const key = rawKey.toUpperCase();
-    if (!isToiletMetricKey(key)) continue;
-    const numericVal = typeof rawVal === "number" ? rawVal : Number(rawVal);
-    if (!Number.isFinite(numericVal) || numericVal <= 0) continue;
+  const positiveKeys = Object.entries(values)
+    .map(([rawKey, rawVal]) => {
+      const key = rawKey.toUpperCase();
+      const numericVal = typeof rawVal === "number" ? rawVal : Number(rawVal);
+      return { key, numericVal };
+    })
+    .filter(
+      (item): item is { key: ToiletMetricKey; numericVal: number } =>
+        isToiletMetricKey(item.key) && Number.isFinite(item.numericVal) && item.numericVal > 0,
+    );
 
+  for (const { key, numericVal } of positiveKeys) {
     const prev = latestMap[key];
-    // ESP32 luôn gửi kèm DATA1 dù không tăng; chỉ ghi nhận sự kiện mới khi bộ đếm tăng hoặc thiết bị vừa khởi động lại.
-    if (prev !== undefined && numericVal === prev) continue;
+    // Firmware cũ luôn đính kèm DATA1 dù sự kiện thực tế là cảm biến khác (VD: DATA6/DATA2).
+    // Chỉ bỏ qua DATA1 trùng số cũ khi trong gói còn có ít nhất 1 cảm biến khác; mọi cảm biến khác
+    // (đặc biệt DATA6 NH3, DATA2, DATA7...) luôn được ghi nhận kể cả sau khi ESP32 khởi động lại và đếm lại từ 1.
+    if (
+      key === "DATA1" &&
+      positiveKeys.length > 1 &&
+      prev !== undefined &&
+      numericVal === prev
+    ) {
+      continue;
+    }
 
     const delta = prev !== undefined && numericVal > prev ? numericVal - prev : 1;
     const isAlert = CRITICAL_TOILET_METRICS.includes(key);
