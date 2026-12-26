@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SessionUser } from "@/lib/teacher-config";
 import {
+  AUDIO_RETENTION_DAYS,
   getToiletAlertLogLabel,
   TOILET_METRIC_KEYS,
   TOILET_METRICS,
@@ -35,6 +36,18 @@ function formatShortTime(iso: string | null) {
     day: "2-digit",
     month: "2-digit",
   });
+}
+
+function formatTimeRemaining(expiresAtIso: string): string {
+  const diffMs = new Date(expiresAtIso).getTime() - Date.now();
+  if (diffMs <= 0) return "Sắp tự xóa";
+  const totalHours = Math.floor(diffMs / (60 * 60 * 1000));
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days > 0) return `Còn ${days} ngày ${hours} giờ`;
+  if (hours > 0) return `Còn ${hours} giờ`;
+  const mins = Math.max(1, Math.floor(diffMs / (60 * 1000)));
+  return `Còn ${mins} phút`;
 }
 
 function getVietnamDayKey(date: Date) {
@@ -343,7 +356,8 @@ export default function UnifiedDashboard({
   const [refreshing, setRefreshing] = useState(false);
   const [selectedMetric, setSelectedMetric] = useState<ToiletMetricKey>("DATA0");
   const [toiletRange, setToiletRange] = useState<"24h" | "7d">("24h");
-  const [logTab, setLogTab] = useState<"events" | "emails">("events");
+  const [logTab, setLogTab] = useState<"events" | "audio" | "emails">("events");
+  const [expandedAudioEventId, setExpandedAudioEventId] = useState<string | null>(null);
 
   const visibleCategories = useMemo<Category[]>(() => {
     if (isAdmin) {
@@ -622,14 +636,15 @@ export default function UnifiedDashboard({
         </div>
 
         <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Cột trái: 8 thẻ cảm biến tối giản */}
+          {/* Cột trái: 8 thẻ cảm biến hiển thị rõ giá trị 24h & tổng tích lũy */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:col-span-5 lg:grid-cols-2">
             {TOILET_METRIC_KEYS.map((key) => {
               const meta = TOILET_METRICS[key];
               const isSelected = selectedMetric === key;
               const count24h = toilet.todayCounts[key] ?? 0;
+              const latestTotal = toilet.latestValues[key] ?? 0;
               const mailEnabled = toilet.enabledMetrics[key] ?? meta.defaultEnabled;
-              const hasActivity = count24h > 0;
+              const hasActivity = count24h > 0 || latestTotal > 0;
 
               return (
                 <button
@@ -649,34 +664,42 @@ export default function UnifiedDashboard({
                     >
                       <SensorIcon metric={key} />
                     </span>
-                    {mailEnabled && (
-                      <span
-                        title="Tự động gửi mail khi vượt ngưỡng"
-                        className="text-red-500"
-                        aria-label="Có gửi email cảnh báo"
-                      >
-                        <svg
-                          className="h-3.5 w-3.5"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          aria-hidden="true"
-                        >
-                          <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
-                          <path d="m2.5 4.5 5.5 4 5.5-4" />
-                        </svg>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-slate-400">
+                        Tổng: <strong className="text-slate-600">{latestTotal}</strong>
                       </span>
-                    )}
+                      {mailEnabled && (
+                        <span
+                          title="Tự động gửi mail khi vượt ngưỡng"
+                          className="text-red-500"
+                          aria-label="Có gửi email cảnh báo"
+                        >
+                          <svg
+                            className="h-3.5 w-3.5"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            aria-hidden="true"
+                          >
+                            <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
+                            <path d="m2.5 4.5 5.5 4 5.5-4" />
+                          </svg>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-3 flex items-baseline justify-between gap-1">
-                    <span className="truncate text-xs font-semibold text-slate-700">
-                      {meta.shortLabel}
-                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-slate-700">
+                        {meta.shortLabel}
+                      </div>
+                      <div className="text-[10px] text-slate-400">24h ({meta.unit})</div>
+                    </div>
                     <span
                       className={`text-xl font-bold tabular-nums ${
-                        hasActivity && meta.severity === "critical"
+                        hasActivity && meta.severity === "critical" && count24h > 0
                           ? "text-red-600"
                           : "text-slate-900"
                       }`}
@@ -739,9 +762,9 @@ export default function UnifiedDashboard({
               />
             </div>
 
-            {/* Thanh nhật ký chuyển tab gọn */}
+            {/* Thanh nhật ký chuyển tab gọn: Sự kiện | File ghi âm (3 ngày) | Email đã gửi */}
             <div className="mt-4 border-t border-slate-100 pt-4">
-              <div className="mb-2.5 flex items-center gap-4 text-xs">
+              <div className="mb-2.5 flex flex-wrap items-center gap-4 text-xs">
                 <button
                   type="button"
                   onClick={() => setLogTab("events")}
@@ -752,6 +775,20 @@ export default function UnifiedDashboard({
                   }`}
                 >
                   Sự kiện ({activeMetricEvents.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogTab("audio")}
+                  className={`inline-flex items-center gap-1.5 pb-1 font-semibold transition-colors ${
+                    logTab === "audio"
+                      ? "border-b-2 border-red-600 text-red-700"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <span>Ghi âm bạo lực ({toilet.recentAudioClips?.length ?? 0})</span>
+                  {(toilet.recentAudioClips?.length ?? 0) > 0 && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -772,16 +809,108 @@ export default function UnifiedDashboard({
                     Chưa có ghi nhận {activeMetricMeta.shortLabel.toLowerCase()} trong 7 ngày qua.
                   </p>
                 ) : (
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {activeMetricEvents.slice(0, 4).map((ev) => (
+                  <div className="space-y-2">
+                    {activeMetricEvents.slice(0, 5).map((ev) => {
+                      const hasAudio = Boolean(ev.audioClipId);
+                      const isExpanded = expandedAudioEventId === ev.id;
+                      return (
+                        <div
+                          key={ev.id}
+                          className="rounded-lg bg-slate-50 px-3 py-2 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-slate-800">
+                                +{ev.delta} {activeMetricMeta.unit}
+                              </span>
+                              <span className="text-slate-400">Tổng: {ev.value}</span>
+                              {hasAudio && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedAudioEventId(isExpanded ? null : ev.id)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-200"
+                                >
+                                  {isExpanded ? "Ẩn ghi âm" : "Nghe file ghi âm"}
+                                </button>
+                              )}
+                            </div>
+                            <span className="text-slate-500">{formatShortTime(ev.createdAt)}</span>
+                          </div>
+                          {ev.detail && (
+                            <p className="mt-1 text-[11px] text-slate-600">{ev.detail}</p>
+                          )}
+                          {hasAudio && isExpanded && ev.audioClipId && (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
+                              <audio
+                                controls
+                                preload="none"
+                                src={`/api/toilet/audio/${encodeURIComponent(ev.audioClipId)}`}
+                                className="h-8 max-w-full flex-1"
+                              />
+                              <a
+                                href={`/api/toilet/audio/${encodeURIComponent(ev.audioClipId)}?download=1`}
+                                className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 ring-1 ring-slate-200 hover:bg-indigo-50"
+                              >
+                                Tải file
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              ) : logTab === "audio" ? (
+                (toilet.recentAudioClips?.length ?? 0) === 0 ? (
+                  <p className="py-2 text-xs text-slate-400">
+                    Chưa có file ghi âm cảnh báo bạo lực nào. File mới sẽ tự động lưu {AUDIO_RETENTION_DAYS} ngày rồi tự xóa.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="text-[11px] text-slate-500">
+                      Tất cả file ghi âm cảnh báo bạo lực được lưu bảo mật và tự động xóa sau{" "}
+                      <strong className="text-slate-700">{AUDIO_RETENTION_DAYS} ngày</strong>.
+                    </div>
+                    {toilet.recentAudioClips.slice(0, 6).map((clip) => (
                       <div
-                        key={ev.id}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"
+                        key={clip.id}
+                        className="rounded-xl bg-red-50/50 p-3 ring-1 ring-red-100"
                       >
-                        <span className="font-semibold text-slate-800">
-                          +{ev.delta} {activeMetricMeta.unit}
-                        </span>
-                        <span className="text-slate-500">{formatShortTime(ev.createdAt)}</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-red-800">{clip.filename}</span>
+                            <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200">
+                              {Math.max(1, Math.round(clip.sizeBytes / 1024))} KB
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px]">
+                            <span className="text-slate-500">{formatShortTime(clip.createdAt)}</span>
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
+                              {formatTimeRemaining(clip.expiresAt)}
+                            </span>
+                          </div>
+                        </div>
+                        {clip.transcript && (
+                          <p className="mt-1 text-xs text-slate-700 italic">
+                            &ldquo;{clip.transcript}&rdquo;
+                          </p>
+                        )}
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <audio
+                            controls
+                            preload="none"
+                            src={`/api/toilet/audio/${encodeURIComponent(clip.id)}`}
+                            className="h-8 max-w-full flex-1"
+                          />
+                          <a
+                            href={`/api/toilet/audio/${encodeURIComponent(clip.id)}?download=1`}
+                            className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-slate-200 hover:bg-indigo-50"
+                          >
+                            Tải file
+                          </a>
+                        </div>
                       </div>
                     ))}
                   </div>

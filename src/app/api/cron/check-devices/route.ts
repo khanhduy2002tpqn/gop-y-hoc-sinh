@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { sendDeviceOfflineEmail } from "@/lib/mail";
 import { KNOWN_SCHOOLS, type SchoolInfo } from "@/lib/school";
-import { checkAndMarkOfflineDevices, logToiletAlertEmail } from "@/lib/toilet-db";
+import {
+  checkAndMarkOfflineDevices,
+  logToiletAlertEmail,
+  purgeExpiredToiletAudioClips,
+} from "@/lib/toilet-db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -32,7 +36,10 @@ async function handleCheck(req: Request) {
   }
 
   try {
-    const newlyOffline = await checkAndMarkOfflineDevices();
+    const [newlyOffline, deletedAudioClips] = await Promise.all([
+      checkAndMarkOfflineDevices(),
+      purgeExpiredToiletAudioClips().catch(() => 0),
+    ]);
     const fallbackOrigin = new URL(req.url).origin;
 
     const results: Array<{
@@ -109,6 +116,7 @@ async function handleCheck(req: Request) {
       ok: true,
       checked_at: new Date().toISOString(),
       offline_count: results.length,
+      deleted_audio_clips: deletedAudioClips,
       results,
     });
   } catch (err) {

@@ -3,6 +3,7 @@ import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { promises as fs } from "fs";
 import path from "path";
 import {
+  AUDIO_RETENTION_DAYS,
   CRITICAL_TOILET_METRICS,
   getDefaultToiletAlertConfig,
   isToiletMetricKey,
@@ -12,6 +13,7 @@ import {
   type ToiletAlertConfig,
   type ToiletAlertLog,
   type ToiletAlertLogMetric,
+  type ToiletAudioClipMeta,
   type ToiletDashboardData,
   type ToiletDeviceRecord,
   type ToiletEvent,
@@ -40,19 +42,43 @@ function ensureToiletSchema() {
         )`;
       await sql()`
         CREATE TABLE IF NOT EXISTS toilet_events (
-          id          TEXT PRIMARY KEY,
-          school_id   TEXT NOT NULL DEFAULT 'default',
-          device_id   TEXT NOT NULL,
-          metric      TEXT NOT NULL,
-          value       INTEGER NOT NULL,
-          delta       INTEGER NOT NULL DEFAULT 1,
-          is_alert    BOOLEAN NOT NULL DEFAULT false,
-          detail      TEXT NOT NULL DEFAULT '',
-          created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+          id            TEXT PRIMARY KEY,
+          school_id     TEXT NOT NULL DEFAULT 'default',
+          device_id     TEXT NOT NULL,
+          metric        TEXT NOT NULL,
+          value         INTEGER NOT NULL,
+          delta         INTEGER NOT NULL DEFAULT 1,
+          is_alert      BOOLEAN NOT NULL DEFAULT false,
+          detail        TEXT NOT NULL DEFAULT '',
+          audio_clip_id TEXT NOT NULL DEFAULT '',
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
+      await sql()`
+        ALTER TABLE toilet_events
+        ADD COLUMN IF NOT EXISTS audio_clip_id TEXT NOT NULL DEFAULT ''`;
       await sql()`
         CREATE INDEX IF NOT EXISTS idx_toilet_events_school_created
         ON toilet_events (school_id, created_at DESC)`;
+      await sql()`
+        CREATE TABLE IF NOT EXISTS toilet_audio_clips (
+          id          TEXT PRIMARY KEY,
+          school_id   TEXT NOT NULL DEFAULT 'default',
+          device_id   TEXT NOT NULL,
+          filename    TEXT NOT NULL,
+          mime_type   TEXT NOT NULL DEFAULT 'audio/wav',
+          size_bytes  INTEGER NOT NULL,
+          transcript  TEXT NOT NULL DEFAULT '',
+          metrics     JSONB NOT NULL DEFAULT '[]'::jsonb,
+          audio_b64   TEXT NOT NULL,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+          expires_at  TIMESTAMPTZ NOT NULL
+        )`;
+      await sql()`
+        CREATE INDEX IF NOT EXISTS idx_toilet_audio_clips_school_created
+        ON toilet_audio_clips (school_id, created_at DESC)`;
+      await sql()`
+        CREATE INDEX IF NOT EXISTS idx_toilet_audio_clips_expires
+        ON toilet_audio_clips (expires_at ASC)`;
       await sql()`
         CREATE TABLE IF NOT EXISTS toilet_alert_logs (
           id          TEXT PRIMARY KEY,
@@ -96,6 +122,33 @@ interface LocalToiletStore {
   events: ToiletEvent[];
   alertLogs: ToiletAlertLog[];
   devices?: ToiletDeviceRecord[];
+}
+
+interface LocalAudioIndexItem extends ToiletAudioClipMeta {
+  filePath: string;
+}
+
+function getLocalAudioDir(): string {
+  return path.join(process.cwd(), ".data", "toilet-audio");
+}
+
+function getLocalAudioIndexFile(): string {
+  return path.join(getLocalAudioDir(), "index.json");
+}
+
+async function readLocalAudioIndex(): Promise<LocalAudioIndexItem[]> {
+  try {
+    const raw = JSON.parse(await fs.readFile(getLocalAudioIndexFile(), "utf8"));
+    return Array.isArray(raw) ? (raw as LocalAudioIndexItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeLocalAudioIndex(items: LocalAudioIndexItem[]) {
+  const file = getLocalAudioIndexFile();
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(items, null, 2), "utf8");
 }
 
 function getLocalDevicesIndexFile(): string {
@@ -252,6 +305,7 @@ export async function saveToiletAlertConfig(
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function rowToEvent(r: any): ToiletEvent {
+  const clipId = typeof r.audio_clip_id === "string" && r.audio_clip_id.trim() ? r.audio_clip_id.trim() : null;
   return {
     id: String(r.id),
     schoolId: typeof r.school_id === "string" ? r.school_id : "default",
@@ -261,7 +315,28 @@ function rowToEvent(r: any): ToiletEvent {
     delta: Number(r.delta) || 1,
     isAlert: Boolean(r.is_alert),
     detail: typeof r.detail === "string" ? r.detail : "",
+    audioClipId: clipId,
     createdAt: new Date(r.created_at).toISOString(),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rowToAudioClipMeta(r: any): ToiletAudioClipMeta {
+  const rawMetrics = Array.isArray(r.metrics) ? r.metrics : [];
+  const metrics = rawMetrics
+    .map((m: unknown) => String(m))
+    .filter((m: string): m is ToiletMetricKey => isToiletMetricKey(m));
+  return {
+    id: String(r.id),
+    schoolId: typeof r.school_id === "string" ? r.school_id : "default",
+    deviceId: String(r.device_id || "toilet-01"),
+    filename: String(r.filename || "canh-bao.wav"),
+    mimeType: String(r.mime_type || "audio/wav"),
+    sizeBytes: Number(r.size_bytes) || 0,
+    transcript: typeof r.transcript === "string" ? r.transcript : "",
+    metrics,
+    createdAt: new Date(r.created_at).toISOString(),
+    expiresAt: new Date(r.expires_at).toISOString(),
   };
 }
 
@@ -336,12 +411,14 @@ export async function recordToiletTelemetry(
   deviceId: string,
   values: Record<string, unknown>,
   detail = "",
+  audioClipId?: string | null,
 ): Promise<ToiletEvent[]> {
   const normalizedSchool = schoolId || "default";
   const safeDeviceId = deviceId.trim() || "toilet-01";
   const latestMap = await getLatestValuesByMetric(normalizedSchool, safeDeviceId);
   const nowIso = new Date().toISOString();
   const createdEvents: ToiletEvent[] = [];
+  const safeClipId = audioClipId?.trim() || "";
 
   for (const [rawKey, rawVal] of Object.entries(values)) {
     const key = rawKey.toUpperCase();
@@ -365,6 +442,7 @@ export async function recordToiletTelemetry(
       delta: Math.max(1, Math.round(delta)),
       isAlert,
       detail: detail.trim().slice(0, 300),
+      audioClipId: safeClipId || null,
       createdAt: nowIso,
     });
   }
@@ -375,8 +453,8 @@ export async function recordToiletTelemetry(
     await ensureToiletSchema();
     for (const ev of createdEvents) {
       await sql()`
-        INSERT INTO toilet_events (id, school_id, device_id, metric, value, delta, is_alert, detail, created_at)
-        VALUES (${ev.id}, ${ev.schoolId}, ${ev.deviceId}, ${ev.metric}, ${ev.value}, ${ev.delta}, ${ev.isAlert}, ${ev.detail}, ${ev.createdAt})`;
+        INSERT INTO toilet_events (id, school_id, device_id, metric, value, delta, is_alert, detail, audio_clip_id, created_at)
+        VALUES (${ev.id}, ${ev.schoolId}, ${ev.deviceId}, ${ev.metric}, ${ev.value}, ${ev.delta}, ${ev.isAlert}, ${ev.detail}, ${ev.audioClipId ?? ""}, ${ev.createdAt})`;
     }
     return createdEvents;
   }
@@ -397,6 +475,7 @@ export async function incrementToiletMetricsFromAudio(
     loud: 0 | 1;
   },
   transcript = "",
+  audioClipId?: string | null,
 ): Promise<ToiletEvent[]> {
   const normalizedSchool = schoolId || "default";
   const safeDeviceId = deviceId.trim() || "toilet-01";
@@ -420,7 +499,166 @@ export async function incrementToiletMetricsFromAudio(
     ? `AI (âm thanh) nghe được: "${cleanText.slice(0, 220)}"`
     : "AI phân tích âm thanh phát hiện bất thường";
 
-  return recordToiletTelemetry(normalizedSchool, safeDeviceId, values, detail);
+  return recordToiletTelemetry(normalizedSchool, safeDeviceId, values, detail, audioClipId);
+}
+
+// ---------------- Audio Evidence Clips (3-Day Auto-Expiry) ----------------
+
+export async function purgeExpiredToiletAudioClips(): Promise<number> {
+  const nowIso = new Date().toISOString();
+  if (useNeon) {
+    await ensureToiletSchema();
+    const deleted = await sql()`
+      DELETE FROM toilet_audio_clips
+      WHERE expires_at <= ${nowIso}::timestamptz
+      RETURNING id`;
+    return deleted.length;
+  }
+
+  const items = await readLocalAudioIndex();
+  const nowMs = Date.now();
+  const kept: LocalAudioIndexItem[] = [];
+  let removedCount = 0;
+  for (const item of items) {
+    if (new Date(item.expiresAt).getTime() <= nowMs) {
+      removedCount++;
+      await fs.unlink(item.filePath).catch(() => {});
+    } else {
+      kept.push(item);
+    }
+  }
+  if (removedCount > 0) {
+    await writeLocalAudioIndex(kept);
+  }
+  return removedCount;
+}
+
+export async function saveToiletAudioClip(input: {
+  schoolId: string;
+  deviceId: string;
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+  transcript?: string;
+  metrics: ToiletMetricKey[];
+}): Promise<ToiletAudioClipMeta> {
+  const normalizedSchool = input.schoolId || "default";
+  const safeDeviceId = input.deviceId.trim() || "toilet-01";
+  const id = crypto.randomUUID();
+  const nowMs = Date.now();
+  const createdAt = new Date(nowMs).toISOString();
+  const expiresAt = new Date(
+    nowMs + AUDIO_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  const meta: ToiletAudioClipMeta = {
+    id,
+    schoolId: normalizedSchool,
+    deviceId: safeDeviceId,
+    filename: input.filename.trim() || `canh-bao-bao-luc-${id.slice(0, 8)}.wav`,
+    mimeType: input.mimeType || "audio/wav",
+    sizeBytes: input.buffer.length,
+    transcript: (input.transcript || "").trim().slice(0, 300),
+    metrics: input.metrics,
+    createdAt,
+    expiresAt,
+  };
+
+  // Dọn các file quá hạn 3 ngày trước khi lưu file mới
+  await purgeExpiredToiletAudioClips().catch(() => {});
+
+  if (useNeon) {
+    await ensureToiletSchema();
+    const audioB64 = input.buffer.toString("base64");
+    const metricsJson = JSON.stringify(meta.metrics);
+    await sql()`
+      INSERT INTO toilet_audio_clips (
+        id, school_id, device_id, filename, mime_type, size_bytes,
+        transcript, metrics, audio_b64, created_at, expires_at
+      )
+      VALUES (
+        ${meta.id}, ${meta.schoolId}, ${meta.deviceId}, ${meta.filename}, ${meta.mimeType},
+        ${meta.sizeBytes}, ${meta.transcript}, ${metricsJson}::jsonb, ${audioB64},
+        ${meta.createdAt}::timestamptz, ${meta.expiresAt}::timestamptz
+      )`;
+    return meta;
+  }
+
+  const audioDir = getLocalAudioDir();
+  await fs.mkdir(audioDir, { recursive: true });
+  const filePath = path.join(audioDir, `${meta.id}.bin`);
+  await fs.writeFile(filePath, input.buffer);
+  const existing = await readLocalAudioIndex();
+  await writeLocalAudioIndex([{ ...meta, filePath }, ...existing].slice(0, 200));
+  return meta;
+}
+
+export async function listActiveToiletAudioClips(
+  schoolId = "default",
+  limit = 20,
+): Promise<ToiletAudioClipMeta[]> {
+  const normalizedSchool = schoolId || "default";
+  const nowIso = new Date().toISOString();
+
+  if (useNeon) {
+    await ensureToiletSchema();
+    const rows = await sql()`
+      SELECT id, school_id, device_id, filename, mime_type, size_bytes,
+             transcript, metrics, created_at, expires_at
+      FROM toilet_audio_clips
+      WHERE school_id = ${normalizedSchool}
+        AND expires_at > ${nowIso}::timestamptz
+      ORDER BY created_at DESC
+      LIMIT ${limit}`;
+    return rows.map(rowToAudioClipMeta);
+  }
+
+  const nowMs = Date.now();
+  const items = await readLocalAudioIndex();
+  return items
+    .filter((i) => i.schoolId === normalizedSchool && new Date(i.expiresAt).getTime() > nowMs)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, limit)
+    .map(({ filePath: _fp, ...meta }) => meta);
+}
+
+export async function getToiletAudioClipWithBuffer(
+  schoolId: string,
+  clipId: string,
+): Promise<{ meta: ToiletAudioClipMeta; buffer: Buffer } | null> {
+  const normalizedSchool = schoolId || "default";
+  const nowIso = new Date().toISOString();
+
+  if (useNeon) {
+    await ensureToiletSchema();
+    const rows = await sql()`
+      SELECT * FROM toilet_audio_clips
+      WHERE id = ${clipId}
+        AND school_id = ${normalizedSchool}
+        AND expires_at > ${nowIso}::timestamptz
+      LIMIT 1`;
+    if (rows.length === 0) return null;
+    const row = rows[0];
+    const meta = rowToAudioClipMeta(row);
+    const buffer = Buffer.from(String(row.audio_b64 || ""), "base64");
+    return { meta, buffer };
+  }
+
+  const items = await readLocalAudioIndex();
+  const found = items.find(
+    (i) =>
+      i.id === clipId &&
+      i.schoolId === normalizedSchool &&
+      new Date(i.expiresAt).getTime() > Date.now(),
+  );
+  if (!found) return null;
+  try {
+    const buffer = await fs.readFile(found.filePath);
+    const { filePath: _fp, ...meta } = found;
+    return { meta, buffer };
+  } catch {
+    return null;
+  }
 }
 
 // ---------------- Device Heartbeat & Offline Watchdog ----------------
@@ -728,10 +966,14 @@ export async function getToiletDashboardData(schoolId = "default"): Promise<Toil
 
   let events: ToiletEvent[] = [];
   let recentAlertLogs: ToiletAlertLog[] = [];
+  let recentAudioClips: ToiletAudioClipMeta[] = [];
+
+  // Dọn ngầm các file ghi âm quá hạn 3 ngày để DB luôn sạch
+  await purgeExpiredToiletAudioClips().catch(() => {});
 
   if (useNeon) {
     await ensureToiletSchema();
-    const [evRows, logRows] = await Promise.all([
+    const [evRows, logRows, audioClips] = await Promise.all([
       sql()`
         SELECT * FROM toilet_events
         WHERE school_id = ${normalizedSchool}
@@ -743,9 +985,11 @@ export async function getToiletDashboardData(schoolId = "default"): Promise<Toil
         WHERE school_id = ${normalizedSchool}
         ORDER BY sent_at DESC
         LIMIT 12`,
+      listActiveToiletAudioClips(normalizedSchool, 20),
     ]);
     events = evRows.map(rowToEvent);
     recentAlertLogs = logRows.map(rowToAlertLog);
+    recentAudioClips = audioClips;
   } else {
     const store = await readLocalToiletStore(normalizedSchool);
     const cutoffMs = new Date(sevenDaysAgoIso).getTime();
@@ -753,7 +997,15 @@ export async function getToiletDashboardData(schoolId = "default"): Promise<Toil
       .filter((e) => new Date(e.createdAt).getTime() >= cutoffMs)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     recentAlertLogs = store.alertLogs.slice(0, 12);
+    recentAudioClips = await listActiveToiletAudioClips(normalizedSchool, 20);
   }
+
+  // Chỉ giữ audioClipId còn tồn tại (chưa hết hạn 3 ngày) trên các sự kiện
+  const activeClipIds = new Set(recentAudioClips.map((c) => c.id));
+  events = events.map((ev) => ({
+    ...ev,
+    audioClipId: ev.audioClipId && activeClipIds.has(ev.audioClipId) ? ev.audioClipId : null,
+  }));
 
   const now = Date.now();
   const oneDayAgoMs = now - 24 * 60 * 60 * 1000;
@@ -853,6 +1105,7 @@ export async function getToiletDashboardData(schoolId = "default"): Promise<Toil
     totalEventsToday,
     recentEvents: events.slice(0, 40),
     recentAlertLogs,
+    recentAudioClips,
     hourlyByMetric,
     dailyByMetric,
     thresholds: config.thresholds,

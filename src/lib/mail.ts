@@ -2,7 +2,7 @@ import "server-only";
 import nodemailer from "nodemailer";
 import type { SchoolInfo } from "./school";
 import { CATEGORIES, PRIORITIES, SENTIMENTS, type Category, type Feedback } from "./types";
-import { TOILET_METRICS, type ToiletEvent } from "./toilet";
+import { AUDIO_RETENTION_DAYS, TOILET_METRICS, type ToiletEvent } from "./toilet";
 import { getGroupRecipients, parseEmailList } from "./teacher-config";
 
 export function isMailConfigured(): boolean {
@@ -260,11 +260,19 @@ export async function sendTestEmailToGroup(
   return { recipients };
 }
 
+export interface ToiletAudioAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+  clipId?: string;
+}
+
 export async function sendToiletAlertEmail(
   events: ToiletEvent[],
   rawRecipients: string,
   originUrl?: string,
   school?: SchoolInfo,
+  audioAttachment?: ToiletAudioAttachment | null,
 ): Promise<{ sent: boolean; recipients: string[]; subject?: string; reason?: string }> {
   const recipients = parseEmailList(rawRecipients);
   if (recipients.length === 0) {
@@ -283,6 +291,10 @@ export async function sendToiletAlertEmail(
   const primary = events[0];
   const labels = events.map((e) => TOILET_METRICS[e.metric].label);
   const hasCritical = events.some((e) => TOILET_METRICS[e.metric].severity === "critical");
+  const hasViolence = events.some((e) => e.metric === "DATA0");
+  const attachFile = hasViolence && audioAttachment && audioAttachment.content.length > 0
+    ? audioAttachment
+    : null;
   const severityTag = hasCritical ? "[KHẨN CẤP]" : "[Cảnh báo]";
   const schoolTag = schoolName ? `[${schoolName}] ` : "";
   const subject = `${severityTag} ${schoolTag}Smart Toilet (${primary.deviceId}): ${labels.join(" + ")}`;
@@ -304,6 +316,13 @@ export async function sendToiletAlertEmail(
     })
     .join("");
 
+  const audioNoticeHtml = attachFile
+    ? `<div style="margin-bottom:18px;padding:12px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;font-size:13px;color:#7f1d1d;">
+        <strong>Đính kèm file ghi âm bằng chứng:</strong> <code>${escapeHtml(attachFile.filename)}</code> (${Math.max(1, Math.round(attachFile.content.length / 1024))} KB).<br/>
+        Thầy/cô có thể nghe trực tiếp tệp đính kèm trong email này hoặc mở nghe lại trên Dashboard (tự động xóa sau <strong>${AUDIO_RETENTION_DAYS} ngày</strong>).
+      </div>`
+    : "";
+
   const textLines = [
     `SMART TOILET AIoT${schoolName ? ` – ${schoolName}` : ""}`,
     "----------------------------------------",
@@ -314,6 +333,12 @@ export async function sendToiletAlertEmail(
       const meta = TOILET_METRICS[ev.metric];
       return `- ${meta.label}: +${ev.delta} (Tổng ${ev.value} ${meta.unit})${ev.detail ? ` | ${ev.detail}` : ""}`;
     }),
+    ...(attachFile
+      ? [
+          "",
+          `File ghi âm đính kèm: ${attachFile.filename} (cũng được lưu trên Dashboard và tự động xóa sau ${AUDIO_RETENTION_DAYS} ngày).`,
+        ]
+      : []),
     ...(dashboardUrl ? ["", `Mở Dashboard giám sát: ${dashboardUrl}`] : []),
   ];
 
@@ -322,6 +347,15 @@ export async function sendToiletAlertEmail(
     to: recipients.join(", "),
     subject,
     text: textLines.join("\n"),
+    attachments: attachFile
+      ? [
+          {
+            filename: attachFile.filename,
+            content: attachFile.content,
+            contentType: attachFile.contentType,
+          },
+        ]
+      : undefined,
     html: `
       <div style="font-family:Arial,Helvetica,sans-serif;background:#f8fafc;padding:20px;margin:0;color:#1e293b;">
         <div style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;">
@@ -347,6 +381,7 @@ export async function sendToiletAlertEmail(
                 ${rowsHtml}
               </tbody>
             </table>
+            ${audioNoticeHtml}
             ${
               dashboardUrl
                 ? `<div style="text-align:center;">

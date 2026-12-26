@@ -119,6 +119,21 @@ export const CRITICAL_TOILET_METRICS: ToiletMetricKey[] = [
   "DATA6",
 ];
 
+export const AUDIO_RETENTION_DAYS = 3;
+
+export interface ToiletAudioClipMeta {
+  id: string;
+  schoolId: string;
+  deviceId: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  transcript: string;
+  metrics: ToiletMetricKey[];
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface ToiletEvent {
   id: string;
   schoolId: string;
@@ -128,6 +143,7 @@ export interface ToiletEvent {
   delta: number;
   isAlert: boolean;
   detail: string;
+  audioClipId?: string | null;
   createdAt: string;
 }
 
@@ -185,6 +201,7 @@ export interface ToiletDashboardData {
   totalEventsToday: number;
   recentEvents: ToiletEvent[];
   recentAlertLogs: ToiletAlertLog[];
+  recentAudioClips: ToiletAudioClipMeta[];
   hourlyByMetric: Record<ToiletMetricKey, TimeSeriesPoint[]>;
   dailyByMetric: Record<ToiletMetricKey, TimeSeriesPoint[]>;
   thresholds: Record<ToiletMetricKey, number>;

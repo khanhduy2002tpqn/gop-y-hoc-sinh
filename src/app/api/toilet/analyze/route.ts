@@ -8,7 +8,9 @@ import {
 import {
   getToiletAlertConfig,
   incrementToiletMetricsFromAudio,
+  saveToiletAudioClip,
 } from "@/lib/toilet-db";
+import type { ToiletMetricKey } from "@/lib/toilet";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -96,8 +98,37 @@ export async function POST(req: Request) {
 
     let recorded = 0;
     let emailed: string[] = [];
+    let audioClipId: string | null = null;
 
     if (autoRecord) {
+      const detectedMetrics: ToiletMetricKey[] = [];
+      if (analysis.violence_words === 1) detectedMetrics.push("DATA0");
+      if (analysis.loud === 1) detectedMetrics.push("DATA3");
+      if (analysis.impact === 1) detectedMetrics.push("DATA4");
+      if (analysis.scream === 1) detectedMetrics.push("DATA5");
+
+      // Lưu file ghi âm bằng chứng (tự động xóa sau 3 ngày) và đính kèm email khi có cảnh báo bạo lực (DATA0)
+      let audioFilename = uploaded.name || "canh-bao-bao-luc.wav";
+      if (analysis.violence_words === 1) {
+        const ext = mimeType === "audio/mpeg" ? "mp3" : mimeType === "audio/ogg" ? "ogg" : "wav";
+        const stamp = new Date()
+          .toISOString()
+          .replace(/[-:T]/g, "")
+          .slice(0, 14);
+        const safeDev = deviceId.replace(/[^a-zA-Z0-9_-]/g, "");
+        audioFilename = `canh-bao-bao-luc-${safeDev || "toilet"}-${stamp}.${ext}`;
+        const savedClip = await saveToiletAudioClip({
+          schoolId: school.id,
+          deviceId,
+          filename: audioFilename,
+          mimeType,
+          buffer,
+          transcript: analysis.text,
+          metrics: detectedMetrics,
+        });
+        audioClipId = savedClip.id;
+      }
+
       const newEvents = await incrementToiletMetricsFromAudio(
         school.id,
         deviceId,
@@ -108,6 +139,7 @@ export async function POST(req: Request) {
           loud: analysis.loud,
         },
         analysis.text,
+        audioClipId,
       );
       recorded = newEvents.length;
 
@@ -118,6 +150,15 @@ export async function POST(req: Request) {
           newEvents,
           config,
           origin: url.origin,
+          audioAttachment:
+            analysis.violence_words === 1
+              ? {
+                  filename: audioFilename,
+                  content: buffer,
+                  contentType: mimeType,
+                  clipId: audioClipId ?? undefined,
+                }
+              : null,
         });
       }
     }
@@ -133,6 +174,7 @@ export async function POST(req: Request) {
       violence_words: analysis.violence_words,
       recorded,
       emailed,
+      audio_clip_id: audioClipId,
       model: analysis.model,
       key_slot: analysis.keySlot,
     });

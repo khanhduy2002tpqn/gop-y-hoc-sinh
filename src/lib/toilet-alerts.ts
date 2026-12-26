@@ -1,5 +1,9 @@
 import "server-only";
-import { sendDeviceOnlineEmail, sendToiletAlertEmail } from "./mail";
+import {
+  sendDeviceOnlineEmail,
+  sendToiletAlertEmail,
+  type ToiletAudioAttachment,
+} from "./mail";
 import type { SchoolInfo } from "./school";
 import type { ToiletAlertConfig, ToiletEvent } from "./toilet";
 import {
@@ -65,6 +69,7 @@ export async function evaluateAndEmailToiletEvents(input: {
   newEvents: ToiletEvent[];
   config: ToiletAlertConfig;
   origin: string;
+  audioAttachment?: ToiletAudioAttachment | null;
 }): Promise<string[]> {
   if (input.newEvents.length === 0 || !input.config.recipientEmails.trim()) {
     return [];
@@ -95,6 +100,7 @@ export async function evaluateAndEmailToiletEvents(input: {
       input.config.recipientEmails,
       input.origin,
       input.school,
+      input.audioAttachment,
     );
     if (res.sent) {
       await Promise.all(
